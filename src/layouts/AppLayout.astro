@@ -11,6 +11,7 @@ import ThemeScript from "@jianyuelab-org/can-ui/components/ThemeScript.astro";
 import Frame from "@/components/Frame.vue";
 import { getLocale, getMessages, useTranslations } from "@/lib/i18n";
 import { buildNavigation, SITE_ORIGINS } from "@/lib/nav";
+import { canManage } from "@/lib/config";
 import { HIDE_NAIP_MIN_ACCESS, hideNaipFromCookie } from "@/lib/hideNaip";
 import { pageTitle } from "@/lib/pageTitle";
 
@@ -24,7 +25,7 @@ const frameMessages = getMessages(locale, "frame");
 const t = useTranslations(locale);
 
 const user = Astro.locals.user;
-const navigation = buildNavigation(t);
+const navigation = buildNavigation(t, canManage(user?.aipAccess ?? 0));
 /** 账户菜单显示名字和 `#CID`；CID 是会话里的 `username`。 */
 const frameUser = user
   ? { name: user.name, id: user.username, rating: user.rating }

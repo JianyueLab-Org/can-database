@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
  * 行表单里的一个字段，控件按登记表的列类型选：布尔和带取值表的列是下拉，`double[]`
- * 是多行文本，其余是单行输入。值一律是字符串，变成 JSON 值是 `DataEditor` 提交时的事。
+ * 是多行文本，其余是单行输入。值一律是字符串，变成 JSON 值是 `PublicationEditor` 放进
+ * 草稿时的事（`lib/publications.ts` 的 `fromInput`）。
  *
  * 错误标在这一列自己下面 —— can-db 违反约束时回的 `column`，或者本地认不出的数字。
- * 锁定的列（修改时的父列、自动生成的列）照样显示值，只是不能改，并且写明为什么。
+ * 锁定的列（修改整行时的实体键列、自动生成的列）照样显示值，只是不能改，并且写明为什么。
  */
 import { computed } from "vue";
 import type { TableColumn } from "@/lib/canDb";
@@ -15,7 +16,7 @@ const props = defineProps<{
   modelValue: string;
   mode: "add" | "edit";
   isKey: boolean;
-  /** 修改时的父列。 */
+  /** 修改整行时的实体键列：改了键就是另一个实体。 */
   locked: boolean;
   /** 修改时值和原来不一样。 */
   changed: boolean;

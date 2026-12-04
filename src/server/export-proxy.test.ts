@@ -1,7 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { createContext } from "astro/middleware";
 import {
-  DELETE,
   GET,
   POST,
   passThroughHeaders,
@@ -225,6 +224,17 @@ test("archive export uses the dedicated timeout", () => {
   expect(upstreamTimeout("aip/airports/ZBAA/ground/osm", "POST")).toBe(60_000);
 });
 
+test("publication plans and publish get the write timeout", () => {
+  for (const path of [
+    "aip/publications/plan",
+    "aip/publications/publish",
+    "aip/publications/restore/plan",
+  ]) {
+    expect(upstreamTimeout(path, "POST")).toBe(60_000);
+  }
+  expect(upstreamTimeout("aip/tables/fix/rows")).toBe(15_000);
+});
+
 test("route deadlines still abort upstream when the client stays connected", async () => {
   for (const [path, duration] of [
     ["aip/export", 120_000],
@@ -297,48 +307,93 @@ test("airport list response forwards the next-page cursor", () => {
   expect(headers.get("x-internal")).toBeNull();
 });
 
-test("dataset DELETE is forwarded with origin and without unrestricted", async () => {
+test("publication plan POST is forwarded with origin, body and without unrestricted", async () => {
   let target = "";
   let forwarded: RequestInit | undefined;
   const fetchSpy = interceptFetch(async (input, init) => {
     target = String(input);
     forwarded = init;
-    return new Response(null, { status: 204 });
+    return Response.json({ data: { id: "p1", head: 4 } });
+  });
+  const body = JSON.stringify({
+    effectiveAirac: "2612",
+    reason: "test",
+    rows: [{ table: "fix", op: "suppress", values: { ident: "AAAAA" } }],
   });
   try {
-    const response = await DELETE(
+    const response = await POST(
       proxyContext(
-        new Request("https://console.example/api/v1/aip/datasets/12", {
-          method: "DELETE",
-          headers: { origin: origin(), cookie: "session=current" },
+        new Request("https://console.example/api/v1/aip/publications/plan", {
+          method: "POST",
+          headers: {
+            origin: origin(),
+            cookie: "session=current; can_hide_naip=1",
+            "content-type": "application/json",
+          },
+          body,
         }),
-        "aip/datasets/12",
+        "aip/publications/plan",
       ),
     );
-    expect(response.status).toBe(204);
-    expect(forwarded?.method).toBe("DELETE");
-    expect(new URL(target).pathname).toBe("/api/v1/aip/datasets/12");
+    expect(response.status).toBe(200);
+    expect(forwarded?.method).toBe("POST");
+    expect(new URL(target).pathname).toBe("/api/v1/aip/publications/plan");
     expect(new URL(target).search).toBe("");
     const headers = new Headers(forwarded?.headers);
     expect(headers.get("origin")).toBe(origin());
-    expect(headers.get("cookie")).toBe("session=current");
+    expect(headers.get("cookie")).toBe("session=current; can_hide_naip=1");
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(await new Response(forwarded?.body).text()).toBe(body);
   } finally {
     fetchSpy.mockRestore();
   }
 });
 
-test("dataset DELETE without a matching origin is refused", async () => {
-  const fetchSpy = interceptFetch(async () => new Response(null));
+test("editor row reads skip unrestricted even when NAIP is hidden", async () => {
+  let target = "";
+  const fetchSpy = interceptFetch(async (input) => {
+    target = String(input);
+    return Response.json({ data: [] });
+  });
   try {
-    const response = await DELETE(
+    const response = await GET(
       proxyContext(
-        new Request("https://console.example/api/v1/aip/datasets/12", {
-          method: "DELETE",
-        }),
-        "aip/datasets/12",
+        new Request(
+          "https://console.example/api/v1/aip/tables/fix/rows?airac=2612&ident=AAAAA",
+          { headers: { cookie: "can_hide_naip=1" } },
+        ),
+        "aip/tables/fix/rows",
       ),
     );
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(200);
+    expect(new URL(target).pathname).toBe("/api/v1/aip/tables/fix/rows");
+    expect(new URL(target).searchParams.get("unrestricted")).toBeNull();
+    expect(new URL(target).searchParams.get("ident")).toBe("AAAAA");
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test.each([
+  "aip/publications/plan",
+  "aip/publications/publish",
+  "aip/publications/restore/plan",
+])("%s without a matching origin is refused", async (path) => {
+  const fetchSpy = interceptFetch(async () => new Response(null));
+  try {
+    for (const sent of [undefined, "https://other.example"]) {
+      const response = await POST(
+        proxyContext(
+          new Request(`https://console.example/api/v1/${path}`, {
+            method: "POST",
+            headers: sent ? { origin: sent } : {},
+            body: "{}",
+          }),
+          path,
+        ),
+      );
+      expect(response.status).toBe(403);
+    }
     expect(fetchSpy).not.toHaveBeenCalled();
   } finally {
     fetchSpy.mockRestore();

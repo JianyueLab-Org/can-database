@@ -170,16 +170,6 @@ const SAMPLE_ROWS: Record<string, unknown> = {
     alsoIn: null,
     visibilityPoints: 0,
   },
-  datasets: {
-    id: 1,
-    airac: "2609",
-    state: "active",
-    redistributable: true,
-    createdAt: "2026-01-01T00:00:00Z",
-    activatedAt: "2026-01-02T00:00:00Z",
-    airports: 233,
-    minAccess: 1,
-  },
 };
 
 /** 递归找坐标数组里有没有 null/undefined 元素——[[lon,null]] 这类非法坐标。 */

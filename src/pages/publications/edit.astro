@@ -1,0 +1,67 @@
+---
+import AppLayout from "@/layouts/AppLayout.astro";
+import PageHeader from "@/components/PageHeader.astro";
+import PublicationEditor from "@/components/PublicationEditor.vue";
+import AlertBox from "@jianyuelab-org/can-ui/components/AlertBox.vue";
+import { getLocale, getMessages, useTranslations } from "@/lib/i18n";
+import { callDb } from "@/server/canDb";
+import { canManage } from "@/lib/config";
+import type { AiracCalendar, VersionTable } from "@/lib/canDb";
+
+/**
+ * 发布编辑器 —— 只给 5 级「管理/编辑」，别的级别拿到 404 页。
+ *
+ * 登记表（`GET /aip/tables`，can-db 那边走 `withWrite`）和 AIRAC 日历在这里取，岛屿自己经
+ * 反代读现行行、生成计划、发布。地址栏上的 `table`、`airac` 和实体键筛选在这里解好，免得
+ * 水合前后不一致；`airac` 缺省是今天生效的那一期。
+ */
+if (!canManage(Astro.locals.user?.aipAccess ?? 0)) {
+  return Astro.rewrite("/404");
+}
+
+const [tables, airacResult] = await Promise.all([
+  callDb<VersionTable[]>(Astro, "/api/v1/aip/tables"),
+  callDb<AiracCalendar>(Astro, "/api/v1/aip/airac"),
+]);
+const airac = airacResult.ok ? airacResult.data : null;
+
+const locale = getLocale(Astro.cookies);
+const t = useTranslations(locale, "editor");
+const messages = getMessages(locale, "editor");
+
+const params = Astro.url.searchParams;
+const filter: Record<string, string> = {};
+for (const [k, v] of params) if (k !== "table" && k !== "airac") filter[k] = v;
+const initial = {
+  table: params.get("table") ?? "",
+  airac: params.get("airac") ?? airac?.current.ident ?? "",
+  filter,
+};
+---
+
+<AppLayout title={t("title")}>
+  <div class="w-full">
+    <PageHeader
+      title={t("title")}
+      description={t("description")}
+      eyebrow={t("eyebrow")}
+      back={{ href: "/publications", label: t("back") }}
+    />
+
+    {
+      tables.ok ? (
+        <PublicationEditor
+          client:load
+          tables={tables.data ?? []}
+          airac={airac}
+          initial={initial}
+          messages={messages}
+        />
+      ) : (
+        <AlertBox variant="danger" title={t("tablesError")}>
+          {tables.message ?? tables.error}
+        </AlertBox>
+      )
+    }
+  </div>
+</AppLayout>

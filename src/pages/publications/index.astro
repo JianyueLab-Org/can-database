@@ -1,0 +1,235 @@
+---
+import AppLayout from "@/layouts/AppLayout.astro";
+import PageHeader from "@/components/PageHeader.astro";
+import EmptyState from "@jianyuelab-org/can-ui/components/EmptyState.vue";
+import AlertBox from "@jianyuelab-org/can-ui/components/AlertBox.vue";
+import Icon from "@jianyuelab-org/can-ui/components/Icon.vue";
+import { getLocale, useTranslations } from "@/lib/i18n";
+import { callDb } from "@/server/canDb";
+import { canManage } from "@/lib/config";
+import type { AiracCalendar, PublicationPage } from "@/lib/canDb";
+
+/**
+ * 发布管理：can-db 的发布历史，加上去编辑和恢复的入口 —— 只给 5 级「管理/编辑」。
+ *
+ * `GET /aip/publications` 在 can-db 走 `withWrite`（变更行带着各来源的原值，受限的也在），
+ * 别的级别拿到的是 404 页，和一个不存在的页面一样。服务端渲染，按 can-db 给的 `next` 游标
+ * 翻页（`?before=`）。
+ */
+if (!canManage(Astro.locals.user?.aipAccess ?? 0)) {
+  return Astro.rewrite("/404");
+}
+
+const before = Number(Astro.url.searchParams.get("before"));
+const cursor = Number.isInteger(before) && before > 0 ? before : 0;
+
+const [result, airacResult] = await Promise.all([
+  callDb<PublicationPage>(
+    Astro,
+    `/api/v1/aip/publications?limit=50${cursor ? `&before=${cursor}` : ""}`,
+  ),
+  callDb<AiracCalendar>(Astro, "/api/v1/aip/airac"),
+]);
+const airac = airacResult.ok ? airacResult.data : null;
+const publications = result.data?.publications ?? [];
+const next = result.data?.next ?? null;
+
+const locale = getLocale(Astro.cookies);
+const t = useTranslations(locale, "publications");
+
+const KIND_BADGE: Record<string, string> = {
+  baseline: "badge badge-neutral",
+  import: "badge badge-info",
+  correction: "badge badge-success",
+  withdrawal: "badge badge-warning",
+  restore: "badge badge-danger",
+  policy: "badge badge-neutral",
+};
+const KINDS = new Set(Object.keys(KIND_BADGE));
+
+const fmt = (iso: string) =>
+  new Date(iso).toISOString().slice(0, 19).replace("T", " ");
+
+/**
+ * 距下一周期生效还有几天。只是把 can-db 给的日期换个说法 —— 按 UTC 日历日数：AIRAC 在
+ * UTC 零点换期。
+ */
+const daysUntil = (date: string): number | null => {
+  const target = Date.parse(`${date.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(target)) return null;
+  const today = new Date();
+  const startOfToday = Date.UTC(
+    today.getUTCFullYear(),
+    today.getUTCMonth(),
+    today.getUTCDate(),
+  );
+  return Math.round((target - startOfToday) / 86_400_000);
+};
+const nextIn = airac ? daysUntil(airac.next.effective) : null;
+---
+
+<AppLayout title={t("title")}>
+  <div class="w-full">
+    <PageHeader title={t("title")} description={t("description")}>
+      <Fragment slot="actions">
+        <a href="/publications/restore" class="btn btn-secondary">
+          <Icon name="arrowPath" class="size-4" />
+          {t("restore")}
+        </a>
+        <a href="/publications/edit" class="btn btn-primary">
+          <Icon name="pencilSquare" class="size-4" />
+          {t("edit")}
+        </a>
+      </Fragment>
+    </PageHeader>
+
+    {
+      airac && (
+        <div class="mb-6 grid gap-3 sm:grid-cols-2">
+          <div class="card flex items-center justify-between gap-4 p-4">
+            <div class="min-w-0">
+              <p class="text-xs text-muted">{t("airacCurrent")}</p>
+              <p class="tnum mt-1 font-mono text-xl font-semibold text-ink">
+                {airac.current.ident}
+              </p>
+            </div>
+            <p class="tnum text-right text-sm text-faint">
+              {t("effective", { date: airac.current.effective })}
+            </p>
+          </div>
+          <div class="card flex items-center justify-between gap-4 p-4">
+            <div class="min-w-0">
+              <p class="text-xs text-muted">{t("airacNext")}</p>
+              <p class="tnum mt-1 font-mono text-xl font-semibold text-ink">
+                {airac.next.ident}
+              </p>
+            </div>
+            <div class="text-right text-sm">
+              <p class="tnum text-faint">
+                {t("effective", { date: airac.next.effective })}
+              </p>
+              {nextIn !== null && nextIn >= 0 && (
+                <p class="tnum mt-0.5 font-medium text-can">
+                  {nextIn === 0
+                    ? t("effectiveToday")
+                    : t("daysUntil", { n: nextIn })}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    {
+      !result.ok ? (
+        <AlertBox variant="danger" title={t("errorTitle")}>
+          {t("error", { message: result.message ?? result.error ?? "" })}
+        </AlertBox>
+      ) : publications.length === 0 ? (
+        <div class="card">
+          <EmptyState
+            title={cursor > 0 ? t("emptyPage") : t("empty")}
+            icon="clock"
+          >
+            {cursor > 0 && (
+              <a slot="action" href="/publications" class="btn btn-secondary">
+                {t("newest")}
+              </a>
+            )}
+          </EmptyState>
+        </div>
+      ) : (
+        <>
+          <p class="mb-3 text-sm text-muted">
+            {cursor > 0
+              ? t("pageOlder", { n: publications.length })
+              : t("pageNewest", { n: publications.length })}
+          </p>
+          <div
+            class="scroll-shadow-x relative overflow-x-auto"
+            style="--scroll-shadow-bg: var(--surface)"
+          >
+            <table class="data-table w-full text-sm">
+              <thead>
+                <tr>
+                  <th class="text-right">{t("id")}</th>
+                  <th>{t("publishedAt")}</th>
+                  <th>{t("kindLabel")}</th>
+                  <th>{t("actor")}</th>
+                  <th>{t("note")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {publications.map((p) => (
+                  <tr class="align-top">
+                    <td data-label={t("id")} class="tnum text-right">
+                      <a href={`/publications/${p.id}`} class="link font-mono">
+                        #{p.id}
+                      </a>
+                    </td>
+                    <td
+                      data-label={t("publishedAt")}
+                      class="tnum whitespace-nowrap text-muted"
+                    >
+                      {fmt(p.publishedAt)}
+                    </td>
+                    <td data-label={t("kindLabel")} class="whitespace-nowrap">
+                      <span class={KIND_BADGE[p.kind] ?? "badge badge-neutral"}>
+                        {KINDS.has(p.kind) ? t(`kind.${p.kind}`) : p.kind}
+                      </span>
+                      {p.restores !== null && (
+                        <a
+                          href={`/publications/${p.restores}`}
+                          class="link ml-2 text-xs"
+                        >
+                          {t("restores", { id: p.restores })}
+                        </a>
+                      )}
+                    </td>
+                    <td data-label={t("actor")} class="font-mono">
+                      {p.actor}
+                    </td>
+                    <td data-label={t("note")} class="max-w-md break-words">
+                      {p.note}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )
+    }
+
+    {
+      /* 游标翻页只能往更早走一步、或者回到最新 —— can-db 只给 `next`，没有「上一页」的
+        游标，也不给总数，所以这里不画页码。 */
+    }
+    {
+      result.ok && (cursor > 0 || next) && (
+        <nav
+          class="mt-4 flex items-center justify-between gap-3"
+          aria-label={t("pagination")}
+        >
+          {cursor > 0 ? (
+            <a href="/publications" class="btn btn-secondary">
+              <Icon name="chevronDoubleLeft" class="size-4" />
+              {t("newest")}
+            </a>
+          ) : (
+            <span />
+          )}
+          {next ? (
+            <a href={`/publications?before=${next}`} class="btn btn-secondary">
+              {t("older")}
+              <Icon name="chevronRight" class="size-4" />
+            </a>
+          ) : (
+            <span class="text-sm text-faint">{t("end")}</span>
+          )}
+        </nav>
+      )
+    }
+  </div>
+</AppLayout>

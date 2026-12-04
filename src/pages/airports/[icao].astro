@@ -10,7 +10,8 @@ import EmptyState from "@jianyuelab-org/can-ui/components/EmptyState.vue";
 import Icon from "@jianyuelab-org/can-ui/components/Icon.vue";
 import { getLocale, getMessages, useTranslations } from "@/lib/i18n";
 import { callDb } from "@/server/canDb";
-import type { AirportDetail } from "@/lib/canDb";
+import type { AirportCharts, AirportDetail } from "@/lib/canDb";
+import { chartFileHref, chartSize } from "@/lib/charts";
 import { airportExportHref } from "@/lib/export/airportLink";
 import { canManage } from "@/lib/config";
 
@@ -31,11 +32,19 @@ const mapMessages = {
 const procMessages = getMessages(locale, "procedures");
 const standMessages = getMessages(locale, "airportStands");
 
-const result = await callDb<AirportDetail>(
-  Astro,
-  `/api/v1/aip/airports/${encodeURIComponent(icao)}`,
-);
+const [result, chartResult] = await Promise.all([
+  callDb<AirportDetail>(
+    Astro,
+    `/api/v1/aip/airports/${encodeURIComponent(icao)}`,
+  ),
+  callDb<AirportCharts>(
+    Astro,
+    `/api/v1/aip/airports/${encodeURIComponent(icao)}/charts`,
+  ),
+]);
 const airport = result.ok ? result.data : null;
+/** 航图只有 NAIP 有；取不到（看不见、没有、can-db 出错）都按空表显示。 */
+const charts = chartResult.ok ? chartResult.data : null;
 
 /** 地面要素编辑器的入口只给 5 级；编辑页自己也按同一条判。 */
 const canEditGround = canManage(Astro.locals.user?.aipAccess ?? 0);
@@ -166,6 +175,11 @@ const sections = !airport
         id: "procedures",
         label: t("procedures"),
         count: airport.procedures.length,
+      },
+      {
+        id: "charts",
+        label: t("sectionCharts"),
+        count: charts?.charts.length ?? 0,
       },
     ];
 ---
@@ -401,6 +415,51 @@ const sections = !airport
               runways={runwayIdents}
               client:load
             />
+          </section>
+
+          {/* 链接的 id 是 chart_file_version.id；PDF 经本站反代从 can-db 取，新标签打开。 */}
+          <section id="charts" class="mb-10 scroll-mt-6 lg:scroll-mt-32">
+            <SectionTitle
+              title={t("sectionCharts")}
+              count={charts?.charts.length ?? 0}
+              note={
+                charts?.airac
+                  ? t("chartsNote", { airac: charts.airac })
+                  : undefined
+              }
+            />
+            {!charts || charts.charts.length === 0 ? (
+              <div class="card">
+                <EmptyState title={t("noCharts")} compact />
+              </div>
+            ) : (
+              <ul class="card divide-y divide-subtle">
+                {charts.charts.map((c) => (
+                  <li class="flex items-center gap-3 px-4 py-2 text-sm">
+                    <span class="badge badge-neutral w-14 justify-center">
+                      {c.category}
+                    </span>
+                    <a
+                      href={chartFileHref(c.id)}
+                      target="_blank"
+                      rel="noopener"
+                      class="min-w-0 flex-1 text-ink hover:underline"
+                    >
+                      {c.page && (
+                        <span class="mr-2 font-mono text-muted">{c.page}</span>
+                      )}
+                      {c.name}
+                    </a>
+                    {c.isSup && (
+                      <span class="badge badge-info">{t("chartSup")}</span>
+                    )}
+                    <span class="tnum text-xs text-faint">
+                      {chartSize(c.bytes)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </>
       )

@@ -142,8 +142,10 @@ can-db 现给的。
 
 ## 侧栏：总览加三个分组
 
-侧栏是总览加三个分组，数据（机场、航路点、席位）、工具（地图、航路）、维护（数据集、导出）。
-侧栏由 `src/lib/nav.ts` 里的 `buildNavigation(t)` 生成，不按档分页。
+侧栏是总览加三个分组，数据（机场、航路点、席位）、工具（地图、航路）、维护（发布管理、导出）。
+侧栏由 `src/lib/nav.ts` 里的 `buildNavigation(t, manage)` 生成。只按写权限分一档：「发布管理」
+（`/publications`）只在 `manage`（`canManage(aipAccess)`）为真时挂进「维护」—— 它背后每一条
+can-db 路由都走 `withWrite`，别的级别点进去只会是 404 页。总览的工具卡片取自同一份，跟着分。
 
 ## 页面的外框：内边距和宽度都是 CanFrame 给的
 
@@ -346,7 +348,7 @@ ZSPD 有 **122 条程序、1479 条腿**。原来是三栏静态卡片、每条�
 
 1. **不管有没有溢出都淡。** 一张三行的表，首行末行照样被糊掉一截 —— 看起来像渲染坏了。
 2. 套在**横向**滚动的容器上，淡的是**另一个轴**：表格上下虚化，而真正该提示「右边还有」
-   的左右两侧什么也没有。`datasets.astro` 就是这么写的。
+   的左右两侧什么也没有。旧的 `datasets.astro` 就是这么写的。
 
 换成 `globals.css` 里的 `.scroll-shadow-x` / `.scroll-shadow-y`：四层背景，两层盖片跟着内
 容滚（`background-attachment: local`），两层阴影钉在边缘（`scroll`）。滚到头时盖片压住阴
@@ -435,7 +437,7 @@ EuroScope 靠标识把扇区归属解析回呼号。一行一个呼号，只有�
 - 打开时，发往 can-db 的每一条读请求都带 `unrestricted=1`。can-db 对 3 级及以上把级别压到 2，3 级以下空转。
 - 加参数的只有 `src/lib/hideNaip.ts` 的 `applyHideNaip`，调用它的只有两处：`src/server/canDb.ts`（服务端渲染）和反代 `src/pages/api/v1/[...path].ts`（岛屿的 GET，包括导出的 ZIP）。
 - 调用处不要自己带 `unrestricted`。
-- 写操作不带。`aip/datasets/{id}/…` 下的路由不带，`/datasets/{id}/edit`、`/datasets/{id}/revisions` 两页的服务端读取也不带。
+- 写操作不带。`aip/tables`、`aip/tables/{table}/rows` 和 `aip/publications…` 下的路由不带（`EDITOR_TARGET`；can-db 那边都走 `withWrite`，压到 2 级就是 403），`/publications` 下几页的服务端读取也不带（`EDITOR_PAGE`）。
 - 切换后整页刷新。
 - 航路页的「未使用受限汇编」标签仍按 can-db 返回的 `plan.unrestricted` 显示。
 
@@ -500,17 +502,31 @@ JavaScript。**
 
 ## 写界面：只给 5 级
 
-5 级「管理/编辑」看得到四样东西，别的级别一样都看不到：
+5 级「管理/编辑」看得到下面这些页面，别的级别一样都看不到：
 
-- **`/datasets` 的「管理」列**（`DatasetActions.vue`）：复制为新一期、生效、停用、修改门槛，
-  以及去编辑页和修订记录的链接。复制的周期号预填 `GET /aip/airac` 的 `next`，可以改。
-  删除只对非生效的一期可点（生效中的灰掉并写明先停用），确认框要求输入周期号；409 原样显示。
-- **`/datasets/[id]/edit`**（`DataEditor.vue`）：从登记表选表，按键列（子表加父列）筛选、
-  分页列出，逐行新增 / 修改 / 删除。表单按登记表的列类型生成；删除前有页内确认框。子表按
-  登记表的 `parent` 导航；登记表标了 `onAirport` 的表从 `airport` 的一行跳过去，按 `icao` 筛好。子表的
-  父列在修改时锁定。
-- **`/datasets/[id]/revisions`**：修订记录，服务端渲染，按 can-db 的 `next` 游标翻页
-  （`?before=`），每行可展开列级改动。
+- **`/publications`**：can-db 的发布历史（导入、订正、撤回、恢复、策略），服务端渲染，按 can-db 的
+  `next` 游标翻页（`?before=`）。顶上是当前周期和下一周期（带生效日），右上是「编辑数据」和「恢复」。
+- **`/publications/[id]`**：一次发布写下的每一笔版本行，按写入顺序，`?after=` 往后翻；每行可展开
+  列级改动和子记录条数。「以此为恢复点」带 `?publicationId=` 去恢复页。
+- **`/publications/edit`**（`PublicationEditor.vue`）：选表 → 读现行行 → 改 → 草稿 → 计划 → 预览 → 发布。
+  - 表、实体键、资料列、子表全部来自 `GET /aip/tables`（frontmatter 取）。左栏只列顶层表；子表的记录
+    （程序点、空域顶点……）在父表的整行里一起改（`editor/ChildGrid.vue`）。
+  - 顶上选生效周期（预置当前和下一期）和层（`core` / `stands`）。行按这一期读
+    （`GET /aip/tables/{table}/rows?airac=&<实体键>=`），改动从这一期起生效。**草稿非空时两者锁住**：
+    草稿里每一笔的「现行」都是按这一期读的。
+  - 每行：编辑整行（实体键列锁住）、压制、撤回手工版本（只对手工来源胜出的行显示）。另有「新增实体」
+    和「按键操作」（撤回 / 压制 / 取消压制只要键）。新增和按键操作放进草稿前按键查一次现行行，好让
+    预览分得清「新实体」和「第一次订正一条导入行」。
+  - **upsert 是整行快照**：表单从现行行起步，资料列和子记录都要给全；留空且有默认值的列不交。
+  - 草稿只在页面里，离开前浏览器会拦一下。理由必填；「附上来源策略」（门槛 1–4、可再分发）只在手工
+    来源在这一层第一次发布时需要，已有策略时 can-db 不动它。
+  - **预览三栏：现行 / 本来源改前 / 改后。** 计划的 `before` 是同一个来源范围截至生效期的那一版，
+    在导入行上第一次手工订正时是 null —— 只看它会读成新增。「现行」是编辑时读到的胜出行
+    （`lib/publications.ts` 的 `previewItems` 按表名加键对上），「改动」按它比。
+  - 发布带计划的 `head`；409 是期间有人发布过：计划作废、草稿还在，「重新生成计划」先重读草稿里每个
+    实体的现行行再生成。
+- **`/publications/restore`**（`RestorePlanner.vue`）：目标周期、可选的截至发布号、生效周期、理由 →
+  恢复计划 → 预览（两栏，每笔写明来源范围 `#id`）→ 发布。周期先后和恢复范围全由 can-db 判。
 - **`/airports/[icao]/ground`**（`GroundEditor.vue`）：地面要素编辑器。入口是机场详情页「机场图」小节的按钮。
   - 读 `ground/source`；404 时从空白开始。其他失败不给编辑。
   - 保存是 `PUT ground`，整份替换。保存空集要确认。400 原样显示。
@@ -520,37 +536,43 @@ JavaScript。**
   - 画法和机场图共用 `src/lib/groundStyle.ts`。
   - `ground/source` 和 `ground.json` 不带 `unrestricted`（`hideNaip.ts` 的 `EDITOR_TARGET`）。
 
-`/datasets` 顶上的当前周期和下一周期（带生效日）对所有进得来的人显示。
-
 **门槛是 `canManage(aipAccess)`，即 `aipAccess === ACCESS_MANAGE`**（`src/lib/config.ts`）。
-三个页面在 frontmatter 里判，不满足时渲染 404 页；机场详情页按它决定渲不渲染编辑入口；`datasets.astro` 按它决定渲不渲染管理列。
-侧栏不变：两个新页面都挂在某一期下面，没有全局入口。
+这些页面在 frontmatter 里判，不满足时渲染 404 页；机场详情页按它决定渲不渲染编辑入口；侧栏按它
+决定挂不挂「发布管理」。
 
-**这一层不判写权限。** 写路由在 can-db 走 `withWrite`（5 级），克隆、行编辑、约束校验和修
-订记录都在那边。这里只把输入框的字符串变成 JSON 值（数字、布尔、数组），错误原样显示：违反约
-束时 can-db 回 400/409 带 `constraint` 和 `column`，`api()` 把两个字段带出来，表单标在对应的
-列旁边。
+**`/datasets` 只剩转发**：5 级去 `/publications`，别人回总览（302）。它还在，是因为 can-ui 的站点
+登记表还列着 `/datasets`（`check:pages` 要求有路由）。can-ui 换成 `/publications` 并发版之后删掉
+`src/pages/datasets.astro`。
 
-**反代白名单里的写条目**（`src/pages/api/v1/[...path].ts` 的 `ALLOW_PATTERNS`）：
+**这一层不判写权限，也不判数据规则。** 写路由在 can-db 走 `withWrite`（5 级），哪个来源胜出、
+upsert 盖不盖得住、withdraw 撤得掉什么，全由计划回答。这里只把输入框的字符串变成 JSON 值（数字、
+布尔、数组；`lib/publications.ts` 的 `fromInput`），错误原样显示：违反约束时 can-db 回 400/409 带
+`constraint`，`api()` 把它带出来。
 
-| 路径                                             | 方法                  | 谁用                        |
-| ------------------------------------------------ | --------------------- | --------------------------- |
-| `aip/datasets/{id}`                              | PATCH DELETE          | 修改门槛 / 删除             |
-| `aip/datasets/{id}/(activate\|supersede\|clone)` | POST                  | 生效 / 停用 / 复制          |
-| `aip/datasets/{id}/tables/{table}/rows`          | GET POST PATCH DELETE | 数据编辑器                  |
-| `aip/airports/{icao}/ground`                     | GET PUT               | 机场图 / 地面要素编辑器保存 |
-| `aip/airports/{icao}/ground/source`              | GET                   | 地面要素编辑器读取          |
-| `aip/airports/{icao}/ground/osm`                 | POST                  | 地面要素编辑器导入 OSM      |
-| `aip/airports/{icao}/ground.json`                | GET                   | 地面要素编辑器导出          |
+**反代白名单里的编辑条目**（`src/pages/api/v1/[...path].ts`）：
 
-`PUT ground` 和 `POST ground/osm` 的上游超时是 60 秒；请求 body 和 `content-type` 原样转发（OSM 导入是 `application/xml`）。
+| 路径                                | 表               | 方法    | 谁用                        |
+| ----------------------------------- | ---------------- | ------- | --------------------------- |
+| `aip/publications/plan`             | `ALLOW_LIST`     | POST    | 发布编辑器生成计划          |
+| `aip/publications/publish`          | `ALLOW_LIST`     | POST    | 发布编辑器、恢复页发布      |
+| `aip/publications/restore/plan`     | `ALLOW_LIST`     | POST    | 恢复页生成计划              |
+| `aip/tables/{table}/rows`           | `ALLOW_PATTERNS` | GET     | 发布编辑器读现行行          |
+| `aip/airports/{icao}/ground`        | `ALLOW_PATTERNS` | GET PUT | 机场图 / 地面要素编辑器保存 |
+| `aip/airports/{icao}/ground/source` | `ALLOW_PATTERNS` | GET     | 地面要素编辑器读取          |
+| `aip/airports/{icao}/ground/osm`    | `ALLOW_PATTERNS` | POST    | 地面要素编辑器导入 OSM      |
+| `aip/airports/{icao}/ground.json`   | `ALLOW_PATTERNS` | GET     | 地面要素编辑器导出          |
 
-`{id}` 是 1–10 位数字，`{table}` 是 `[a-z_]{1,40}`。修订记录、登记表（`aip/tables`）和
-AIRAC 日历（`aip/airac`）由 frontmatter 经 `callDb` 取，**不在白名单上**。写方法照旧先过
-Origin 检查，再把 `origin` 头带给 can-db。
+发布管理的三条 POST、`PUT ground` 和 `POST ground/osm` 的上游超时是 60 秒；请求 body 和
+`content-type` 原样转发（OSM 导入是 `application/xml`）。
+
+`{table}` 是 `[a-z_]{1,40}`。登记表（`aip/tables`）、发布历史（`aip/publications`、
+`aip/publications/{id}`）和 AIRAC 日历（`aip/airac`）由 frontmatter 经 `callDb` 取，**不在白名单
+上**。写方法照旧先过 Origin 检查，再把 `origin` 头带给 can-db。
 
 `allowList.test.ts` 把模板字面量里的 `${…}` 按表达式名换成样例值：含 `table` 的换 `airport`，
-以 `id`/`Id` 结尾的换 `1`，其余换 `ZBAA`。给数据集 id 和表名的变量起名时照这个规则。
+以 `id`/`Id` 结尾的换 `1`，其余换 `ZBAA`。给表名和编号的变量起名时照这个规则。它只扫
+`src/components/` 和 `src/lib/` 的顶层文件：打反代的字面量放在 `lib/`（发布管理的四条在
+`lib/publications.ts`），不放在 `components/editor/` 里。
 
 ## 本地开发
 

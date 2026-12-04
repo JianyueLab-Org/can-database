@@ -15,8 +15,9 @@
  * - `src/pages/api/v1/[...path].ts` —— 岛屿的同源反代，只对 GET。导出的 ZIP 是原生表单
  *   GET，也走这里。
  *
- * **写界面不带。** 数据编辑器和修订记录（`/datasets/{id}/edit`、`/datasets/{id}/revisions`
- * 两页，以及 `aip/datasets/{id}/…` 下的全部路由）照原样读写：5 级要编辑的正是完整数据。
+ * **写界面不带。** 发布管理那几页（`/publications` 下的历史、详情、编辑和恢复）以及
+ * `aip/tables`、`aip/publications` 下的全部路由照原样读写：5 级要编辑的正是完整数据，而这
+ * 些路由在 can-db 走 `withWrite`，压到 2 级就是 403（行列表则是 400）。
  *
  * 浏览器安全：不 import `src/server` 下的任何东西。
  */
@@ -27,14 +28,15 @@ export const HIDE_NAIP_COOKIE = "can_hide_naip";
 export const HIDE_NAIP_MIN_ACCESS = 3;
 
 /**
- * 编辑器那一层的 can-db 路由：数据编辑器的行、修订记录、写操作，以及地面要素编辑器的
- * `ground/source` 和 `ground.json`（can-db 那边走 `withWrite`，压到 2 级就是 403）。
+ * 编辑器那一层的 can-db 路由：版本表登记表和现行行（`aip/tables`、
+ * `aip/tables/{table}/rows`）、发布历史与计划、发布（`aip/publications…`），以及地面要素编
+ * 辑器的 `ground/source` 和 `ground.json`（can-db 那边都走 `withWrite`，压到 2 级就是 403）。
  */
 const EDITOR_TARGET =
-  /^\/api\/v1\/aip\/(datasets\/\d+\/|airports\/[A-Za-z0-9]{4}\/ground(\/source|\.json)$)/;
+  /^\/api\/v1\/aip\/(tables(\/[a-z_]{1,40}\/rows)?$|publications(\/.*)?$|airports\/[A-Za-z0-9]{4}\/ground(\/source|\.json)$)/;
 
-/** 数据编辑器那两页：它们的服务端读取也不带。 */
-const EDITOR_PAGE = /^\/datasets\/\d+\/(edit|revisions)\/?$/;
+/** 发布管理那几页：它们的服务端读取也不带。 */
+const EDITOR_PAGE = /^\/publications(\/[^/]+)*\/?$/;
 
 /** 从一个 `Cookie` 请求头里读开关。默认开着：只有明确的 `0` 才算关。 */
 export function hideNaipFromCookie(header: string | null | undefined): boolean {
@@ -44,7 +46,7 @@ export function hideNaipFromCookie(header: string | null | undefined): boolean {
     .some((part) => part.trim() === `${HIDE_NAIP_COOKIE}=0`);
 }
 
-/** 这一页是不是数据编辑器那两页之一。 */
+/** 这一页是不是发布管理那几页之一。 */
 export function isEditorPage(pathname: string): boolean {
   return EDITOR_PAGE.test(pathname);
 }

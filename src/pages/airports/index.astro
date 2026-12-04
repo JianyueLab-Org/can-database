@@ -12,12 +12,10 @@ const t = useTranslations(locale, "airports");
 const messages = getMessages(locale, "airports");
 
 /**
- * 导出用的字典，只带 `airports` 列真正用到的命名空间：机场清单那几列大多在
- * `airports` 里，`datasets.airac` 是例外——按命名空间嵌套，不往顶层 spread。
+ * 导出用的字典，只带 `airports` 列真正用到的命名空间，按命名空间嵌套，不往顶层 spread。
  */
 const exportDict = {
   airports: messages,
-  datasets: getMessages(locale, "datasets"),
   export: getMessages(locale, "export"),
 };
 

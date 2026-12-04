@@ -67,7 +67,7 @@ export const TABLES: Record<string, TableSpec<any>> = {
       { headerKey: "airports.lat", get: (r) => r.lat },
       { headerKey: "airports.lon", get: (r) => r.lon },
       { headerKey: "airports.elev", get: (r) => r.elev },
-      { headerKey: "datasets.airac", get: (r) => r.airac },
+      { headerKey: "airports.airac", get: (r) => r.airac },
     ],
     geometry: { kind: "point", at: (r) => [r.lon, r.lat] },
   },
@@ -139,15 +139,6 @@ export const TABLES: Record<string, TableSpec<any>> = {
         headerKey: "positions.squawk",
         get: (r) => (r.squawkStart ? `${r.squawkStart}-${r.squawkEnd}` : null),
       },
-    ],
-  },
-  datasets: {
-    columns: [
-      { headerKey: "datasets.airac", get: (r) => r.airac },
-      { headerKey: "datasets.state", get: (r) => r.state },
-      { headerKey: "datasets.redistributable", get: (r) => r.redistributable },
-      { headerKey: "datasets.airports", get: (r) => r.airports },
-      { headerKey: "datasets.activated", get: (r) => r.activatedAt },
     ],
   },
 };

@@ -15,7 +15,7 @@
 /**
  * 这批数据能拿它做什么。
  *
- * can-db 算的，不是这一页算的 —— 它描述的是**调用方能看见的那批活跃数据集**。
+ * can-db 算的，不是这一页算的 —— 它描述的是**这次读取里调用方能看见的那些来源**。
  * 导出文件的抬头就印它。
  *
  * **`notice` 在可以再分发的时候是空字符串。** 不要在那种情况下自己补一句「本文件
@@ -114,30 +114,26 @@ export async function api<T = unknown>(
    标签逐字对应 —— 改一边要改两边。
 --------------------------------------------------------------------------- */
 
-export interface Dataset {
+/**
+ * 总览里的一个来源（can-db 的 `source_scope`）：至少在一个机场上胜出的那些。
+ *
+ * 字段名沿用旧的数据集那一行，但意思跟着时态模型变了（can-db 的 `internal/aip` 的
+ * `Overview`）：`id` 是 `source_scope.id`，`airac` 是它胜出的机场里最新的生效期，`state`
+ * 永远是 `"active"`，`activatedAt` 是它胜出的最新一版机场的发布时间，`minAccess` /
+ * `redistributable` 取历史和现行里更严的那个。
+ */
+export interface SourceSummary {
   id: number;
-  /** 经控制台复制、手工编辑的一期（can-db 的 `source = manual`）。 */
+  /** 控制台手工发布的来源（can-db 的 `origin = manual`）。 */
   manual?: boolean;
   airac: string;
-  state: "loading" | "active" | "superseded";
+  state: string;
   redistributable: boolean;
   createdAt: string;
   activatedAt: string | null;
   airports: number;
   /**
-   * 看这批数据要多少级 aipAccess。**1 = 公开，3 = 受限（官方汇编）。**
-   *
-   * 下限跟着**来源**走，而不是一条笼统的范围检查：naip 的数据集不许降到 3 以下，其余至
-   * 少 1。**公开的下限是 1 不是 0** —— 0 是「无权访问」，不是「一种公开」。
-   *
-   * 钉住它的是 can-db 那边的两处，一处挡人一处兜底：`aip.SetDatasetMinAccess` 里按来源
-   * 判的那道下限（改门槛那条路由和 `aip-import` 都走它），加上迁移
-   * `0027_min_access_floor.sql` 加的 CHECK 约束。**要的就是两处** —— 前者能给出一句人
-   * 看得懂的话，后者管住任何绕开它的写法（手写 SQL 也算）。
-   *
-   * 这一段从前写的是「由 CHECK 钉住（迁移 0025）」，而 0025 是
-   * `0025_ils_and_airport_comm.sql`，和 min_access 毫无关系 —— 那时候根本没有约束。一
-   * 句凭空的「已经有人管了」比没有这句更糟：它会让下一个人省掉去确认的那一步。
+   * 看这个来源要多少级 aipAccess。**1 = 公开，3 = 受限（官方汇编）。**
    *
    * **控制台要把它显示出来。** 一个校对数据的人应该分得清手上这条是官方汇编还是面向模拟
    * 的派生物 —— 两者的权威性和可再分发性都不一样，而它们在页面上长得一模一样。
@@ -158,8 +154,9 @@ export interface AiracCalendar {
 }
 
 /* ---------------------------------------------------------------------------
-   5 级写界面的形状。字段名和 can-db `internal/aip/registry.go`、`edit.go`、
-   `revision.go` 的 json 标签逐字对应。
+   5 级发布管理的形状。字段名和 can-db `internal/aip` 的 `Column`、`VersionTableInfo`、
+   `VersionRow`、`ScopeRef`、`PlanChange`、`Publication`、`PublicationChange` 以及
+   `internal/httpx/publications.go` 的 `planResponse` 逐字对应。
 --------------------------------------------------------------------------- */
 
 export type ColumnType =
@@ -179,51 +176,117 @@ export interface TableColumn {
   /** 枚举或带 CHECK (… IN …) 的文本列可取的值。 */
   values?: string[];
   nullable: boolean;
-  /** 新增时可以省略。 */
+  /** upsert 时可以省略（省略就是列默认值）。 */
   hasDefault: boolean;
   /** 自动生成，不可写。 */
   identity: boolean;
 }
 
-export interface TableSpec {
+/**
+ * `GET /aip/tables` 的一项：一张版本表。顶层表有 `entity`（一个实体按它解析）和 `data`；
+ * 子表有 `parent`、`key`（父链接之后的键列）和 `data`，记录随父表的 upsert 走
+ * `children[<子表名>]`。`group` 标出 upsert 带子记录的顶层表。父表永远排在子表前面。
+ */
+export interface VersionTable {
   name: string;
-  /** 在一个数据集内唯一确定一行的列。 */
-  key: string[];
-  /** 子表：挂在哪张表上、哪一列指向它的 id。 */
-  parent?: { table: string; column: string };
-  /** 删除墓碑按哪几列记（视图的实体键）。 */
-  entity?: string[];
-  /** 按 (dataset_id, icao) 挂在 airport 上、随它级联的表。 */
-  onAirport?: boolean;
-  columns: TableColumn[];
+  parent?: string;
+  entity?: TableColumn[];
+  key?: TableColumn[];
+  data: TableColumn[];
+  group?: boolean;
 }
 
 export type RowValue = string | number | boolean | number[] | null;
 export type Row = Record<string, RowValue>;
 
-export interface RowPage {
-  table: string;
-  rows: Row[];
-  total: number;
-  limit: number;
-  offset: number;
+/** 一个来源范围。没有上游名字（`origin`），只说是不是控制台自己的（`manual`）。 */
+export interface ScopeRef {
+  id: number;
+  layer: string;
+  scopeKey: string;
+  manual: boolean;
 }
 
-export interface Revision {
-  id: number;
-  datasetId: number;
+/**
+ * `GET /aip/tables/{table}/rows` 的一行：在这次读取里胜出的实体。`values` 带齐每一个实体
+ * 键列和资料列（NULL 也在），组表另带全部子记录 —— 改完原样交回计划就是一条整行 upsert。
+ */
+export interface VersionRow {
+  sourceScope: ScopeRef;
+  effectiveAirac: string;
+  publicationId: number;
+  values: Row;
+  children?: Record<string, Row[]>;
+}
+
+export type VersionOp = "upsert" | "withdraw" | "suppress" | "unsuppress";
+
+/**
+ * 计划里的一笔写入。**`before` 是同一个来源范围截至生效期的那一版**，不是跨来源解析后的
+ * 现行值：在一条导入行上第一次手工订正，`before` 是 null —— 那不是「新实体」，所以预览
+ * 要把现行行摆在旁边（`lib/publications.ts` 的 `previewItems`）。数据计划带 `scopeKey`，
+ * 恢复计划带 `scopeId`。
+ */
+export interface PlanChange {
   table: string;
-  key: Record<string, RowValue> | null;
-  op: "insert" | "update" | "delete" | "clone" | string;
+  scopeId?: number;
+  scopeKey?: string;
+  op: VersionOp;
+  key: Row;
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
-  actor: string;
-  at: string;
 }
 
-export interface RevisionPage {
-  revisions: Revision[];
-  /** 下一页的 `before` 游标；没有更早的记录时为 null。 */
+/** `POST /aip/publications/plan` 和 `…/restore/plan` 的回答：存好的计划和它的差量。 */
+export interface Plan {
+  id: string;
+  /** 发布时原样交回的 `expectedHead`。 */
+  head: number;
+  upserts: number;
+  withdraws: number;
+  suppresses: number;
+  unchanged: number;
+  /** 由这份计划的策略写下第一份状态的范围。 */
+  newScopes: string[];
+  /** 最多 500 笔；计数永远是全的。 */
+  changes: PlanChange[];
+  truncated: boolean;
+}
+
+export type PublicationKind =
+  "baseline" | "import" | "correction" | "withdrawal" | "restore" | "policy";
+
+export interface Publication {
+  id: number;
+  publishedAt: string;
+  actor: string;
+  kind: PublicationKind | string;
+  /** 恢复发布恢复到的那次发布号（截至的上界）；别的种类为 null。 */
+  restores: number | null;
+  note: string;
+}
+
+export interface PublicationPage {
+  publications: Publication[];
+  /** 下一页的 `before` 游标；最后一页为 null。 */
+  next: number | null;
+}
+
+export interface PublicationChange {
+  id: number;
+  sourceScope: ScopeRef;
+  table: string;
+  key: Row;
+  effectiveAirac: string;
+  op: VersionOp;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+export interface PublicationDetail {
+  publication: Publication;
+  changes: PublicationChange[];
+  /** 下一页的 `after` 游标；最后一页为 null。 */
   next: number | null;
 }
 
@@ -238,17 +301,16 @@ export function isRestricted(minAccess: number | undefined): boolean {
 /**
  * 总览 —— can-db 现在在服务什么。
  *
- * **这些数字是 can-db 算的，不是这一页算的。** 从前这一页取全部 dataset 然后自己
- * filter 出 active、把机场数加起来、把来源去重 —— 那是一条关于这批数据的规则
- * （「什么叫在服务」）住在一个 Astro frontmatter 块里，没有测试盯着，而第二个消费者
- * 只能把它再实现一遍。
+ * **这些数字是 can-db 算的，不是这一页算的。** 「什么叫在服务」是一条关于这批数据的规则，
+ * 归 can-db（`internal/aip` 的 `Overview`）。
  *
- * `datasets` 是**全部**数量而不是 active 的数量：控制台要靠它区分「还没导入」和
- * 「导入了但没激活」，只看 active 的话这两种状态长得一模一样。
+ * `datasets` 沿用旧名，现在是**这次读取看得见的来源范围数**；`active` 是其中至少胜出一个
+ * 机场的来源，最新周期在前。只带机位或航图的来源计入 `datasets`、不在 `active` 里，所以
+ * 两个数可以不一样。
  */
 export interface Overview {
   datasets: number;
-  active: Dataset[];
+  active: SourceSummary[];
   liveAirac: string | null;
   airports: number;
 }
@@ -454,6 +516,31 @@ export interface AirportDetail extends Airport {
   runwayDetails: RunwayDetail[];
   stands: Stand[];
   procedures: Procedure[];
+}
+
+/**
+ * 一个机场的一张航图（can-db 的 `internal/aip/chart.go`，`Chart`）。
+ *
+ * `id` 是 can-db 的 `chart_file_version.id`：单张图在版本表里的身份，取图走
+ * `/api/v1/aip/charts/{id}/file`（`lib/charts.ts`）。不是旧的 dataset `chart.id`。
+ */
+export interface Chart {
+  id: number;
+  category: "STAR" | "APP" | "TAXI" | "SID" | "REF";
+  name: string;
+  /** 机场细则没有图号。 */
+  page: string | null;
+  kind: string;
+  isSup: boolean;
+  bytes: number;
+}
+
+/** `GET /api/v1/aip/airports/{icao}/charts`：按机场解析胜出的那一组。 */
+export interface AirportCharts {
+  icao: string;
+  /** 胜出那一组的生效期；一张都看不见时是 null。 */
+  airac: string | null;
+  charts: Chart[];
 }
 
 /**

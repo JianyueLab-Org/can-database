@@ -40,8 +40,12 @@ test.each(["toString", "constructor", "__proto__", "hasOwnProperty"])(
 );
 
 test.each([
-  ["aip/datasets", "GET", CAN_DB_ORIGIN],
+  ["aip/airports", "GET", CAN_DB_ORIGIN],
   ["aip/airports/ZBAA", "GET", CAN_DB_ORIGIN],
+  ["aip/tables/fix/rows", "GET", CAN_DB_ORIGIN],
+  ["aip/publications/plan", "POST", CAN_DB_ORIGIN],
+  ["aip/publications/publish", "POST", CAN_DB_ORIGIN],
+  ["aip/publications/restore/plan", "POST", CAN_DB_ORIGIN],
   ["notifications", "GET", CAN_API_ORIGIN],
   ["notifications/member/12", "PATCH", CAN_API_ORIGIN],
 ])(
@@ -67,9 +71,34 @@ test.each([
 test("known exact routes still reject unsupported methods before forwarding", async () => {
   const fetchSpy = interceptFetch();
   try {
-    const response = await POST(context("aip/datasets", "POST", origin()));
+    const response = await POST(context("aip/airports", "POST", origin()));
     expect(response.status).toBe(405);
     expect(response.headers.get("allow")).toBe("GET");
+    for (const path of [
+      "aip/publications/plan",
+      "aip/publications/publish",
+      "aip/publications/restore/plan",
+    ]) {
+      const read = await GET(context(path));
+      expect(read.status).toBe(405);
+      expect(read.headers.get("allow")).toBe("POST");
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test.each([
+  "aip/datasets",
+  "aip/datasets/12",
+  "aip/tables",
+  "aip/publications",
+])("%s is not on the proxy list", async (path) => {
+  const fetchSpy = interceptFetch();
+  try {
+    const response = await GET(context(path));
+    expect(response.status).toBe(404);
     expect(fetchSpy).not.toHaveBeenCalled();
   } finally {
     fetchSpy.mockRestore();
