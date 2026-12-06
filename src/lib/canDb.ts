@@ -208,11 +208,24 @@ export interface ScopeRef {
 }
 
 /**
+ * 行所在范围连同它在这次读取里的访问类：档位取历史与现行中较严的，可再分发要两者都允许。
+ * `effective*` 是这一行按 can-db 读取规则生效的访问类：手工 upsert 取它自己与同一实体每个
+ * 上游来源的较严者，别的行与范围相同。订正这一行要发布在同层、生效访问类的手工范围里 ——
+ * can-db 拒绝更宽的。
+ */
+export interface RowScope extends ScopeRef {
+  minAccess: number;
+  redistributable: boolean;
+  effectiveMinAccess: number;
+  effectiveRedistributable: boolean;
+}
+
+/**
  * `GET /aip/tables/{table}/rows` 的一行：在这次读取里胜出的实体。`values` 带齐每一个实体
  * 键列和资料列（NULL 也在），组表另带全部子记录 —— 改完原样交回计划就是一条整行 upsert。
  */
 export interface VersionRow {
-  sourceScope: ScopeRef;
+  sourceScope: RowScope;
   effectiveAirac: string;
   publicationId: number;
   values: Row;

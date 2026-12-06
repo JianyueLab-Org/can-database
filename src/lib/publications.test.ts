@@ -11,10 +11,17 @@ import {
   entityKey,
   fromInput,
   InputError,
+  isHeadConflict,
+  parseScopeIds,
   planBody,
   planRows,
   previewItems,
   putEntry,
+  restoreScoped,
+  accessClass,
+  rowTarget,
+  sameTarget,
+  stricterThanScope,
   rowsQuery,
   toInput,
   topLevelTables,
@@ -55,7 +62,16 @@ const PROC_POINT: VersionTable = {
 const TABLES = [FIX, PROC, PROC_POINT];
 
 const resolvedFix: VersionRow = {
-  sourceScope: { id: 1, layer: "core", scopeKey: "all", manual: false },
+  sourceScope: {
+    id: 1,
+    layer: "core",
+    scopeKey: "all",
+    manual: false,
+    minAccess: 1,
+    redistributable: false,
+    effectiveMinAccess: 1,
+    effectiveRedistributable: false,
+  },
   effectiveAirac: "2609",
   publicationId: 12,
   values: { ident: "TESTA", fir: "ZZZZ", lat: 10, lon: 20, note: null },
@@ -195,19 +211,20 @@ describe("draft and plan body", () => {
     ]);
   });
 
-  test("plan body trims the reason and sends a policy only when asked", () => {
+  test("plan body trims the reason and names the manual scope's layer and access class", () => {
     expect(
       planBody({
         effectiveAirac: "2612",
-        layer: "core",
+        target: { layer: "stands", minAccess: 3, redistributable: false },
         reason: "  坐标订正 ",
-        policy: null,
         entries: [suppress],
         tables: TABLES,
       }),
     ).toEqual({
       effectiveAirac: "2612",
-      layer: "core",
+      layer: "stands",
+      minAccess: 3,
+      redistributable: false,
       reason: "坐标订正",
       rows: [
         {
@@ -217,16 +234,99 @@ describe("draft and plan body", () => {
         },
       ],
     });
+  });
+});
+
+describe("manual target", () => {
+  test("an edited row is corrected in a manual scope of its own layer and access class", () => {
     expect(
-      planBody({
-        effectiveAirac: "2612",
-        layer: "stands",
-        reason: "x",
-        policy: { minAccess: 3, redistributable: false },
-        entries: [suppress],
-        tables: TABLES,
-      }).policy,
-    ).toEqual({ minAccess: 3, redistributable: false });
+      rowTarget({
+        ...resolvedFix,
+        sourceScope: {
+          ...resolvedFix.sourceScope,
+          layer: "stands",
+          minAccess: 3,
+          effectiveMinAccess: 3,
+        },
+      }),
+    ).toEqual({ layer: "stands", minAccess: 3, redistributable: false });
+    expect(rowTarget(resolvedFix)).toEqual({
+      layer: "core",
+      minAccess: 1,
+      redistributable: false,
+    });
+  });
+
+  test("a manual row its upstream source constrains is corrected in the stricter class", () => {
+    const constrained: VersionRow = {
+      ...resolvedFix,
+      sourceScope: {
+        id: 7,
+        layer: "core",
+        scopeKey: "1r",
+        manual: true,
+        minAccess: 1,
+        redistributable: true,
+        effectiveMinAccess: 3,
+        effectiveRedistributable: false,
+      },
+    };
+    expect(rowTarget(constrained)).toEqual({
+      layer: "core",
+      minAccess: 3,
+      redistributable: false,
+    });
+    expect(rowTarget(constrained, "withdraw")).toEqual({
+      layer: "core",
+      minAccess: 1,
+      redistributable: true,
+    });
+    expect(stricterThanScope(constrained.sourceScope)).toBe(true);
+    expect(stricterThanScope(resolvedFix.sourceScope)).toBe(false);
+    expect(
+      stricterThanScope({
+        ...constrained.sourceScope,
+        effectiveMinAccess: 1,
+      }),
+    ).toBe(true);
+    expect(accessClass(3, false)).toBe("3n");
+    expect(accessClass(1, true)).toBe("1r");
+  });
+
+  test("targets compare on every field", () => {
+    const a = { layer: "core", minAccess: 1, redistributable: false };
+    expect(sameTarget(a, { ...a })).toBe(true);
+    expect(sameTarget(a, { ...a, layer: "stands" })).toBe(false);
+    expect(sameTarget(a, { ...a, minAccess: 3 })).toBe(false);
+    expect(sameTarget(a, { ...a, redistributable: true })).toBe(false);
+  });
+});
+
+describe("head conflict", () => {
+  const failure = (status: number, error: string) => ({
+    ok: false as const,
+    status,
+    error,
+    message: "m",
+  });
+  test("only a 409 with error conflict is a head conflict", () => {
+    expect(isHeadConflict(failure(409, "conflict"))).toBe(true);
+    expect(isHeadConflict(failure(409, "constraint"))).toBe(false);
+    expect(isHeadConflict(failure(400, "conflict"))).toBe(false);
+  });
+});
+
+describe("restore body", () => {
+  test("a restore without tables or scopes is not sendable", () => {
+    expect(restoreScoped({ tables: [], scopes: [] })).toBe(false);
+    expect(restoreScoped({ tables: ["fix"], scopes: [] })).toBe(true);
+    expect(restoreScoped({ tables: [], scopes: [4] })).toBe(true);
+  });
+
+  test("parses scope ids from free text", () => {
+    expect(parseScopeIds("3, 4 x 4")).toEqual(null);
+    expect(parseScopeIds(" 3, 4 4 ")).toEqual([3, 4]);
+    expect(parseScopeIds("")).toEqual([]);
   });
 });
 
@@ -314,7 +414,7 @@ describe("previewItems", () => {
 
   test("children are compared per child table on the child's columns", () => {
     const resolvedProc: VersionRow = {
-      sourceScope: { id: 1, layer: "core", scopeKey: "all", manual: false },
+      sourceScope: resolvedFix.sourceScope,
       effectiveAirac: "2609",
       publicationId: 12,
       values: { icao: "ZZZZ", name: "TEST1A" },

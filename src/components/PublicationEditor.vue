@@ -52,6 +52,7 @@ import {
   entityKey,
   fromInput,
   InputError,
+  isHeadConflict,
   loadRows,
   planBody,
   planPublication,
@@ -59,11 +60,15 @@ import {
   publishPlans,
   putEntry,
   rowColumns,
+  rowTarget,
+  stricterThanScope,
+  accessClass,
   rowsQuery,
+  sameTarget,
   toInput,
   topLevelTables,
   type DraftEntry,
-  type DraftPolicy,
+  type ManualTarget,
   type PreviewItem,
 } from "@/lib/publications";
 import TablePicker from "@/components/editor/TablePicker.vue";
@@ -98,7 +103,12 @@ const topNames = computed(
 
 const effectiveAirac = ref(props.initial.airac);
 const airacValid = computed(() => AIRAC.test(effectiveAirac.value));
-const layer = ref("core");
+/** 手工范围：层与访问类。编辑现行行时取那一行的（见 `admit`），新实体用设置栏里选的。 */
+const target = reactive<ManualTarget>({
+  layer: "core",
+  minAccess: 3,
+  redistributable: false,
+});
 const tableName = ref(
   topNames.value.has(props.initial.table) ? props.initial.table : "",
 );
@@ -113,7 +123,7 @@ const loading = ref(false);
 const loadError = ref("");
 const pickerOpen = ref(false);
 const notice = ref<{
-  variant: "success" | "danger";
+  variant: "success" | "danger" | "info";
   text: string;
   href?: string;
 } | null>(null);
@@ -461,6 +471,11 @@ async function toDraft() {
     formBusy.value = false;
   }
   const op = formOp.value;
+  const refused = admit(s.name, key, resolved, op);
+  if (refused) {
+    formError.value = refused;
+    return;
+  }
   draft.value = putEntry(draft.value, {
     table: s.name,
     op,
@@ -473,13 +488,57 @@ async function toDraft() {
   formMode.value = null;
 }
 
+/**
+ * 一笔要编辑现行行时，手工范围取那一行的层与生效访问类（can-db 拒绝比任一上游来源更宽的范围）；
+ * 撤销取那一行自己所在的范围。生效访问类比行所在的手工范围严时，订正改写进更严的手工范围，并在
+ * 提示里说明原因。草稿里已有别的实体、而它们的范围不同时拒绝：一份计划只落在一个手工范围里。
+ * 新实体沿用设置栏的范围。返回拒绝的说明，空串是收下。
+ */
+function admit(
+  table: string,
+  key: Row,
+  resolved: VersionRow | null,
+  op: VersionOp,
+): string {
+  if (!resolved) return "";
+  const want = rowTarget(resolved, op);
+  const id = draftId(table, key);
+  const others = draft.value.some((e) => draftId(e.table, e.key) !== id);
+  if (others && !sameTarget(want, target)) {
+    return t("targetMismatch", {
+      layer: want.layer,
+      level: want.minAccess,
+      draftLayer: target.layer,
+      draftLevel: target.minAccess,
+    });
+  }
+  Object.assign(target, want);
+  const scope = resolved.sourceScope;
+  if (op === "upsert" && stricterThanScope(scope)) {
+    notice.value = {
+      variant: "info",
+      text: t("targetStricter", {
+        scope: `${scope.layer}/${scope.scopeKey}`,
+        effective: accessClass(want.minAccess, want.redistributable),
+      }),
+    };
+  }
+  return "";
+}
+
 function quick(row: VersionRow, op: VersionOp) {
   const s = spec.value;
   if (!s) return;
+  const key = entityKey(s, row.values);
+  const refused = admit(s.name, key, row, op);
+  if (refused) {
+    notice.value = { variant: "danger", text: refused };
+    return;
+  }
   draft.value = putEntry(draft.value, {
     table: s.name,
     op,
-    key: entityKey(s, row.values),
+    key,
     values: null,
     children: null,
     resolved: row,
@@ -514,8 +573,6 @@ function clearDraft() {
 /* --------------------------------------------------------------- 计划与发布 */
 
 const reason = ref("");
-const policyOn = ref(false);
-const policy = reactive<DraftPolicy>({ minAccess: 3, redistributable: false });
 const plan = ref<Plan | null>(null);
 const items = ref<PreviewItem[]>([]);
 const planBusy = ref(false);
@@ -541,9 +598,8 @@ async function makePlan() {
   const result = await planPublication(
     planBody({
       effectiveAirac: effectiveAirac.value,
-      layer: layer.value,
+      target: { ...target },
       reason: reason.value,
-      policy: policyOn.value ? { ...policy } : null,
       entries: draft.value,
       tables: props.tables,
     }),
@@ -582,7 +638,7 @@ async function publish() {
   const result = await publishPlans([p.id], p.head);
   publishBusy.value = false;
   if (!result.ok) {
-    conflict.value = result.status === 409;
+    conflict.value = isHeadConflict(result);
     planError.value = conflict.value ? t("conflict") : result.message;
     return;
   }
@@ -595,7 +651,6 @@ async function publish() {
   draft.value = [];
   discardPlan();
   reason.value = "";
-  policyOn.value = false;
   load();
 }
 </script>
@@ -642,7 +697,7 @@ async function publish() {
         }}</label>
         <select
           id="editor-layer"
-          v-model="layer"
+          v-model="target.layer"
           class="input h-9 font-mono"
           :disabled="settingsLocked"
         >
@@ -651,8 +706,32 @@ async function publish() {
           </option>
         </select>
       </div>
+      <div>
+        <label class="mb-1 block text-xs text-muted" for="editor-level">{{
+          t("minAccess")
+        }}</label>
+        <select
+          id="editor-level"
+          v-model.number="target.minAccess"
+          class="input h-9"
+          :disabled="settingsLocked"
+        >
+          <option v-for="n in LEVELS" :key="n" :value="n">
+            {{ t(`level.${n}`) }}
+          </option>
+        </select>
+      </div>
+      <label class="flex h-9 items-center gap-2 text-sm text-ink">
+        <input
+          v-model="target.redistributable"
+          type="checkbox"
+          :disabled="settingsLocked"
+        />
+        {{ t("redistributable") }}
+      </label>
       <p class="min-w-48 flex-1 text-xs text-faint">
         {{ settingsLocked ? t("airacLocked") : t("airacHint") }}
+        {{ t("targetHint") }}
       </p>
     </section>
 
@@ -888,6 +967,19 @@ async function publish() {
                         }}</span
                       >
                       <span
+                        v-if="stricterThanScope(row.sourceScope)"
+                        class="badge badge-warning ml-1"
+                        :title="t('effectiveClassHint')"
+                        >{{
+                          t("effectiveClass", {
+                            effective: accessClass(
+                              row.sourceScope.effectiveMinAccess,
+                              row.sourceScope.effectiveRedistributable,
+                            ),
+                          })
+                        }}</span
+                      >
+                      <span
                         v-if="row.sourceScope.manual"
                         class="badge badge-info ml-1"
                         >{{ t("manual") }}</span
@@ -1049,34 +1141,6 @@ async function publish() {
             {{ t("reasonHint") }}
           </p>
         </div>
-
-        <fieldset class="space-y-2">
-          <label class="flex items-center gap-2 text-sm text-ink">
-            <input v-model="policyOn" type="checkbox" />
-            {{ t("policy") }}
-          </label>
-          <p class="text-xs text-faint">{{ t("policyHint") }}</p>
-          <div v-if="policyOn" class="flex flex-wrap items-end gap-4">
-            <div>
-              <label class="mb-1 block text-xs text-muted" for="policy-level">{{
-                t("minAccess")
-              }}</label>
-              <select
-                id="policy-level"
-                v-model.number="policy.minAccess"
-                class="input h-9"
-              >
-                <option v-for="n in LEVELS" :key="n" :value="n">
-                  {{ t(`level.${n}`) }}
-                </option>
-              </select>
-            </div>
-            <label class="flex h-9 items-center gap-2 text-sm text-ink">
-              <input v-model="policy.redistributable" type="checkbox" />
-              {{ t("redistributable") }}
-            </label>
-          </div>
-        </fieldset>
 
         <AlertBox v-if="planError" variant="danger">{{ planError }}</AlertBox>
 

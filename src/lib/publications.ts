@@ -14,10 +14,12 @@
  */
 import {
   api,
+  type ApiFailure,
   type ApiResult,
   type Plan,
   type PlanChange,
   type Row,
+  type RowScope,
   type RowValue,
   type TableColumn,
   type VersionOp,
@@ -45,11 +47,17 @@ export function planPublication(body: PlanBody): Promise<ApiResult<Plan>> {
   });
 }
 
+/**
+ * 恢复计划的请求体。**必须点名表或来源范围**（`tables` / `scopes` 至少一样非空）：can-db 拒绝
+ * 不点名的全库恢复（400）。
+ */
 export interface RestoreBody {
   targetAirac: string;
   /** 0 或省略 = 截至目标周期的最新状态。 */
   publicationId?: number;
   effectiveAirac: string;
+  tables: string[];
+  scopes: number[];
   reason: string;
 }
 
@@ -60,9 +68,28 @@ export function planRestore(body: RestoreBody): Promise<ApiResult<Plan>> {
   });
 }
 
+/** 恢复点名了表或来源范围，可以发。 */
+export function restoreScoped(
+  body: Pick<RestoreBody, "tables" | "scopes">,
+): boolean {
+  return body.tables.length > 0 || body.scopes.length > 0;
+}
+
+/** 输入框里的来源范围 id（逗号或空白分隔），去重保序；有认不出的就是 null。 */
+export function parseScopeIds(raw: string): number[] | null {
+  const out: number[] = [];
+  for (const token of raw.split(/[\s,]+/).filter(Boolean)) {
+    if (!/^[1-9][0-9]*$/.test(token)) return null;
+    const id = Number(token);
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
 /**
- * 发布已预览的计划。409 是「期间有人发布过」（或计划的 head 落后了）：计划原样保留，调用方
- * 要重新生成计划再预览一次，不能拿旧的 head 重试。
+ * 发布已预览的计划。409 且 `error === "conflict"` 是「期间有人发布过」：计划原样保留，调用方
+ * 要重新生成计划再预览一次，不能拿旧的 head 重试（见 `isHeadConflict`）。别的失败（如计划写入
+ * 超过 HTTP 发布上限的 `too_large`）原样显示 can-db 的说明。
  */
 export function publishPlans(
   planIds: string[],
@@ -72,6 +99,68 @@ export function publishPlans(
     method: "POST",
     body: JSON.stringify({ planIds, expectedHead }),
   });
+}
+
+/** 发布上界冲突：只有 409 且 `error` 是 `conflict` 才是；别的 409 显示 can-db 的说明。 */
+export function isHeadConflict(result: ApiFailure): boolean {
+  return result.status === 409 && result.error === "conflict";
+}
+
+/* --------------------------------------------------------------- 手工范围 */
+
+/**
+ * 手工编辑落在哪个范围：层加访问类（档位、可否再分发）。can-db 的范围键就是访问类（如 `3n`），
+ * 并拒绝比同一实体任一上游来源更宽的范围，所以编辑一条现行行时取它的层与**生效**访问类：
+ * 手工行的上游比手工范围严时，订正改写进那个更严的手工范围（宽的那份读者本来就看不见）。
+ */
+export interface ManualTarget {
+  layer: string;
+  minAccess: number;
+  redistributable: boolean;
+}
+
+export function rowTarget(
+  row: VersionRow,
+  op: VersionOp = "upsert",
+): ManualTarget {
+  const s = row.sourceScope;
+  // 撤销只撤得掉那一行自己所在的手工范围里的那条。
+  if (op === "withdraw") {
+    return {
+      layer: s.layer,
+      minAccess: s.minAccess,
+      redistributable: s.redistributable,
+    };
+  }
+  return {
+    layer: s.layer,
+    minAccess: s.effectiveMinAccess,
+    redistributable: s.effectiveRedistributable,
+  };
+}
+
+/** 这一行按读取规则生效的访问类比它所在范围自己的严（上游来源约束了手工行）。 */
+export function stricterThanScope(scope: RowScope): boolean {
+  return (
+    scope.effectiveMinAccess > scope.minAccess ||
+    (scope.redistributable && !scope.effectiveRedistributable)
+  );
+}
+
+/** 访问类的范围键写法：档位加 `r`（可再分发）或 `n`。 */
+export function accessClass(
+  minAccess: number,
+  redistributable: boolean,
+): string {
+  return `${minAccess}${redistributable ? "r" : "n"}`;
+}
+
+export function sameTarget(a: ManualTarget, b: ManualTarget): boolean {
+  return (
+    a.layer === b.layer &&
+    a.minAccess === b.minAccess &&
+    a.redistributable === b.redistributable
+  );
 }
 
 /* --------------------------------------------------------------- 值 */
@@ -232,33 +321,29 @@ export function planRows(
   });
 }
 
-/** 首次手工发布时的来源策略。优先级不给：can-db 补手工来源的默认值。 */
-export interface DraftPolicy {
-  minAccess: number;
-  redistributable: boolean;
-}
-
+/** 计划请求体：手工范围的层与访问类决定范围键，新范围按这个访问类、手工优先级写状态。 */
 export interface PlanBody {
   effectiveAirac: string;
   layer: string;
+  minAccess: number;
+  redistributable: boolean;
   reason: string;
-  policy?: DraftPolicy;
   rows: PlanRow[];
 }
 
 export function planBody(input: {
   effectiveAirac: string;
-  layer: string;
+  target: ManualTarget;
   reason: string;
-  policy: DraftPolicy | null;
   entries: DraftEntry[];
   tables: VersionTable[];
 }): PlanBody {
   return {
     effectiveAirac: input.effectiveAirac,
-    layer: input.layer,
+    layer: input.target.layer,
+    minAccess: input.target.minAccess,
+    redistributable: input.target.redistributable,
     reason: input.reason.trim(),
-    ...(input.policy ? { policy: input.policy } : {}),
     rows: planRows(input.entries, input.tables),
   };
 }

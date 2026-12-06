@@ -606,7 +606,7 @@ PUBLIC_ORIGIN=http://localhost:4329 CAN_DB_ORIGIN=http://127.0.0.1:8080 bun run 
 
 can-db 在 **JianyueLab**（不是这个组织）：`https://github.com/JianyueLab/can-db`。
 它是私有的，理由写在它自己的 AGENTS.md 里 —— 简单说不是因为它藏了凭据（没有），而是
-`scripts/build-sweatbox.mjs` 描述了私有 `Sector` 仓库的文件布局。
+`cmd/sector-positions` 描述了私有 `Sector` 仓库的文件布局。
 
 改接口是**两个仓库的事**：can-db 加路由、加测试，这里加白名单条目和类型。两边 CI 谁
 也看不见对方。

@@ -9,14 +9,18 @@
  * 哪些行要回退、回到哪一版，全是 can-db 算的。这里不比较周期号的先后 —— 目标期晚于生效期
  * 时 can-db 回 400，原样显示。
  */
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { AlertBox } from "@jianyuelab-org/can-ui";
 import { createTranslator } from "@/lib/i18n";
 import type { AiracCalendar, Plan, VersionTable } from "@/lib/canDb";
 import {
+  isHeadConflict,
+  parseScopeIds,
   planRestore,
   previewItems,
   publishPlans,
+  restoreScoped,
+  topLevelTables,
   type PreviewItem,
 } from "@/lib/publications";
 import PlanPreview from "@/components/editor/PlanPreview.vue";
@@ -39,6 +43,12 @@ const targetAirac = ref(props.initial.targetAirac);
 const publicationId = ref(props.initial.publicationId);
 const effectiveAirac = ref(props.initial.effectiveAirac);
 const reason = ref("");
+/** 恢复必须点名表或来源范围：can-db 拒绝整库恢复，整库比对在服务进程里装不下。 */
+const topTables = computed(() =>
+  topLevelTables(props.tables).map((s) => s.name),
+);
+const pickedTables = ref<string[]>([]);
+const scopeText = ref("");
 
 const plan = ref<Plan | null>(null);
 const items = ref<PreviewItem[]>([]);
@@ -70,11 +80,22 @@ async function makePlan() {
     error.value = t("reasonRequired");
     return;
   }
+  const scopes = parseScopeIds(scopeText.value);
+  if (scopes === null) {
+    error.value = t("restoreScopesInvalid");
+    return;
+  }
+  const only = { tables: [...pickedTables.value], scopes };
+  if (!restoreScoped(only)) {
+    error.value = t("restoreScopeRequired");
+    return;
+  }
   busy.value = true;
   const result = await planRestore({
     targetAirac: targetAirac.value,
     ...(bound ? { publicationId: Number(bound) } : {}),
     effectiveAirac: effectiveAirac.value,
+    ...only,
     reason: reason.value.trim(),
   });
   busy.value = false;
@@ -94,7 +115,7 @@ async function publish() {
   const result = await publishPlans([p.id], p.head);
   busy.value = false;
   if (!result.ok) {
-    conflict.value = result.status === 409;
+    conflict.value = isHeadConflict(result);
     error.value = conflict.value ? t("conflict") : result.message;
     return;
   }
@@ -179,6 +200,33 @@ async function publish() {
             {{ t("airacChip", cycle) }}
           </button>
         </div>
+      </div>
+      <fieldset class="sm:col-span-3">
+        <legend class="mb-1 block text-sm text-ink">
+          {{ t("restoreTables") }}
+        </legend>
+        <div class="flex flex-wrap gap-x-4 gap-y-1.5">
+          <label
+            v-for="name in topTables"
+            :key="name"
+            class="flex items-center gap-1.5 font-mono text-sm text-ink"
+          >
+            <input v-model="pickedTables" type="checkbox" :value="name" />
+            {{ name }}
+          </label>
+        </div>
+      </fieldset>
+      <div class="sm:col-span-3">
+        <label class="mb-1 block text-sm text-ink" for="restore-scopes">{{
+          t("restoreScopes")
+        }}</label>
+        <input
+          id="restore-scopes"
+          v-model="scopeText"
+          class="input w-full font-mono"
+          autocomplete="off"
+        />
+        <p class="mt-1 text-xs text-faint">{{ t("restoreScopeRequired") }}</p>
       </div>
       <div class="sm:col-span-3">
         <label class="mb-1 block text-sm text-ink" for="restore-reason">{{
