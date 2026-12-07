@@ -61,7 +61,6 @@ interface Allowed {
  * 上线之后才发现的。
  */
 export const ALLOW_LIST: Record<string, Allowed> = {
-  "aip/datasets": { methods: ["GET"], who: "Datasets.vue —— 周期与来源总览" },
   // Export.vue —— 导出选项
   "aip/export/options": { methods: ["GET"], who: "Export.vue —— 导出选项" },
   // Export.vue —— ZIP 资料包下载
@@ -89,6 +88,21 @@ export const ALLOW_LIST: Record<string, Allowed> = {
   "aip/sectors/network/resolve": {
     methods: ["GET"],
     who: "NetworkMap.vue —— top-down 归属（?online= 一串在线呼号，按钮触发）",
+  },
+  // 以下三条是 5 级发布管理的写操作，只许 POST。精确路径而不是模式：没有动态段，就不给
+  // 一个正则留出讨论余地。级别由 can-db 的 `withWrite` 判，Origin 由下面的检查和 can-db
+  // 的 `sameOrigin` 各判一次。
+  "aip/publications/plan": {
+    methods: ["POST"],
+    who: "PublicationEditor.vue —— 把草稿（整行 upsert / withdraw / suppress / unsuppress）存成计划，拿回差量预览",
+  },
+  "aip/publications/publish": {
+    methods: ["POST"],
+    who: "PublicationEditor.vue、RestorePlanner.vue —— 发布已预览的计划（planIds + expectedHead；409 = 期间有人发布过，重新生成计划）",
+  },
+  "aip/publications/restore/plan": {
+    methods: ["POST"],
+    who: "RestorePlanner.vue —— 把某一期（可选截至某次发布）的状态存成恢复计划，拿回差量预览",
   },
 };
 
@@ -128,22 +142,18 @@ export const ALLOW_PATTERNS: Array<Allowed & { test: RegExp }> = [
     methods: ["GET"],
     who: "GroundEditor.vue —— 导出 Ground 仓库格式的 <ICAO>.json",
   },
-  // 以下是 5 级「管理/编辑」的写界面。这一层只转发；级别由 can-db 的 `withWrite` 判。
-  // 数据集 id 是 1–10 位数字，表名是小写字母加下划线 —— 和 can-db 登记表里的名字同形。
   {
-    test: /^aip\/datasets\/[0-9]{1,10}$/,
-    methods: ["PATCH", "DELETE"],
-    who: "DatasetActions.vue —— 修改门槛（minAccess 0–4）/ 删除一期（生效中的 can-db 回 409）",
+    // id 是单张图的 chart_file_version.id（can-db 的版本表身份列），不是旧的 dataset chart.id。
+    test: /^aip\/charts\/[0-9]{1,19}\/file$/,
+    methods: ["GET"],
+    who: "机场页「航图」一节 —— 在新标签打开 PDF（lib/charts.ts 的 chartFileHref）",
   },
+  // 发布编辑器（5 级）读一张顶层版本表在某一期下的现行行。只许 GET：can-db 那边也只有 GET，
+  // 改动一律走上面的发布计划。表名是小写字母加下划线，和 `GET /aip/tables` 里的名字同形。
   {
-    test: /^aip\/datasets\/[0-9]{1,10}\/(activate|supersede|clone)$/,
-    methods: ["POST"],
-    who: "DatasetActions.vue —— 生效 / 停用 / 复制为新一期",
-  },
-  {
-    test: /^aip\/datasets\/[0-9]{1,10}\/tables\/[a-z_]{1,40}\/rows$/,
-    methods: ["GET", "POST", "PATCH", "DELETE"],
-    who: "DataEditor.vue —— 逐行列出 / 新增 / 修改 / 删除",
+    test: /^aip\/tables\/[a-z_]{1,40}\/rows$/,
+    methods: ["GET"],
+    who: "PublicationEditor.vue —— 按 ?airac= 和实体键筛出现行行（整行带子记录，改完原样交回计划）",
   },
 ];
 
@@ -219,13 +229,23 @@ const PASS_THROUGH = [
 
 /** 整个机场的地面要素一次替换：大场上千条，比一次普通读慢。 */
 const GROUND_PUT = /^aip\/airports\/[A-Za-z0-9]{4}\/ground$/;
+/** 航图 PDF：整份流过来，几 MB 的图在慢线路上超过普通读的 15 秒。 */
+const CHART_FILE = /^aip\/charts\/[0-9]{1,19}\/file$/;
 /** OSM 导入：解析几 MB 的 XML，再整份替换。 */
 const GROUND_OSM = /^aip\/airports\/[A-Za-z0-9]{4}\/ground\/osm$/;
 
+/** 发布管理的三条 POST：恢复计划要比对整库，发布要在一个事务里写下全部版本行。 */
+const PUBLICATION_WRITE = new Set([
+  "aip/publications/plan",
+  "aip/publications/publish",
+  "aip/publications/restore/plan",
+]);
+
 export function upstreamTimeout(rest: string, method = "GET"): number {
-  if (rest === "aip/export") return 120_000;
+  if (rest === "aip/export" || CHART_FILE.test(rest)) return 120_000;
   if (method === "PUT" && GROUND_PUT.test(rest)) return 60_000;
   if (method === "POST" && GROUND_OSM.test(rest)) return 60_000;
+  if (method === "POST" && PUBLICATION_WRITE.has(rest)) return 60_000;
   return 15_000;
 }
 
@@ -286,7 +306,7 @@ const handler: APIRoute = async (context) => {
   //
   // 走到这里的写操作：`POST auth/signout` 和通知铃的 `POST notifications/read-all`、
   // `PATCH notifications/{member|broadcast}/{id}`（转给 can-api），和 5 级写界面的那几条
-  // （`ALLOW_PATTERNS` 里 `aip/datasets/{id}…` 开头的条目、`PUT aip/airports/{icao}/ground`
+  // （`ALLOW_LIST` 里发布管理的三条 POST、`PUT aip/airports/{icao}/ground`
   // 和 `POST aip/airports/{icao}/ground/osm`，
   // 转给 can-db，级别由它的 `withWrite` 判）。
   if (UNSAFE.has(method)) {
@@ -305,7 +325,7 @@ const handler: APIRoute = async (context) => {
   const cookie = context.request.headers.get("cookie");
 
   // 「隐藏 NAIP 数据」开着时，发往 can-db 的 GET 带 `unrestricted=1`（导出的 ZIP 也是
-  // GET）。写操作和编辑器的行路由不带，见 `src/lib/hideNaip.ts`。
+  // GET）。写操作和编辑器的路由（行列表、发布）不带，见 `src/lib/hideNaip.ts`。
   const target = applyHideNaip(
     upstreamTarget(upstreamOrigin, rest, context.url.search),
     !authEntry && method === "GET" && hideNaipFromCookie(cookie),
@@ -320,8 +340,7 @@ const handler: APIRoute = async (context) => {
   // 写操作要把 Origin 带给 can-db。
   //
   // can-db 现在对不安全的方法查 Origin，而且**头不在就是拒绝**（它那边的
-  // `sameOrigin` 中间件；活跃站点的 activate/supersede 不带 body 也不带自定义头，
-  // 是 CORS 的简单请求，浏览器直接就发出去了，所以那是唯一挡得住的地方）。
+  // `sameOrigin` 中间件包住每一个不安全的方法，发布管理的三条 POST 也在里面）。
   //
   // 而这一层是**服务端** fetch：它自己不会加 Origin。所以第一条转到 can-db 的写路
   // 由如果不带这个头，会稳定地拿到 403，而错误信息说的是「跨站请求被拒绝」——

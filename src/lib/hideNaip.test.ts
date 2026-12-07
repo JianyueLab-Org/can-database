@@ -38,14 +38,32 @@ describe("applyHideNaip", () => {
     expect(applyHideNaip(target, false)).toBe(target);
   });
 
-  test("skips the data editor routes", () => {
+  test("skips the editor routes", () => {
     for (const path of [
-      "/api/v1/aip/datasets/7/tables/airport/rows?limit=50",
-      "/api/v1/aip/datasets/7/revisions?limit=50",
+      "/api/v1/aip/tables",
+      "/api/v1/aip/tables/fix/rows?airac=2612&ident=AAAAA",
+      "/api/v1/aip/publications",
+      "/api/v1/aip/publications?before=41&limit=50",
+      "/api/v1/aip/publications/41?after=9000",
+      "/api/v1/aip/publications/plan",
+      "/api/v1/aip/publications/publish",
+      "/api/v1/aip/publications/restore/plan",
       "/api/v1/aip/airports/ZBAA/ground/source",
       "/api/v1/aip/airports/ZBAA/ground.json",
     ]) {
       expect(applyHideNaip(DB + path, true)).toBe(DB + path);
+    }
+  });
+
+  test("does not treat look-alike prefixes as editor routes", () => {
+    for (const path of [
+      "/api/v1/aip/tablesx",
+      "/api/v1/aip/publicationsx",
+      "/api/v1/aip/datasets/7/tables/airport/rows",
+    ]) {
+      expect(applyHideNaip(DB + path, true)).toBe(
+        `${DB}${path}?unrestricted=1`,
+      );
     }
   });
 
@@ -57,9 +75,14 @@ describe("applyHideNaip", () => {
 });
 
 describe("isEditorPage", () => {
-  test("matches only the edit and revisions pages", () => {
-    expect(isEditorPage("/datasets/7/edit")).toBe(true);
-    expect(isEditorPage("/datasets/7/revisions")).toBe(true);
+  test("matches only the publication pages", () => {
+    expect(isEditorPage("/publications")).toBe(true);
+    expect(isEditorPage("/publications/")).toBe(true);
+    expect(isEditorPage("/publications/41")).toBe(true);
+    expect(isEditorPage("/publications/edit")).toBe(true);
+    expect(isEditorPage("/publications/restore")).toBe(true);
+    expect(isEditorPage("/publicationsx")).toBe(false);
+    expect(isEditorPage("/datasets/7/edit")).toBe(false);
     expect(isEditorPage("/datasets")).toBe(false);
     expect(isEditorPage("/airports/ZGGG")).toBe(false);
   });

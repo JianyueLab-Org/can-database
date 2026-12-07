@@ -17,8 +17,27 @@ describe("buildNavigation", () => {
     expect(nav.slice(1).map((g) => g.children?.map((c) => c.href))).toEqual([
       ["/airports", "/fixes", "/positions"],
       ["/map", "/route"],
-      ["/datasets", "/export"],
+      ["/export"],
     ]);
+  });
+
+  test("publications appear only for the management level", () => {
+    const hrefs = (manage: boolean) =>
+      buildNavigation(t, manage).flatMap(
+        (g) => g.children?.map((c) => c.href) ?? [g.href],
+      );
+    expect(hrefs(false)).not.toContain("/publications");
+    expect(hrefs(true)).toContain("/publications");
+    expect(
+      buildNavigation(t, true)
+        .find((g) => g.name === "nav.groups.maintenance")
+        ?.children?.map((c) => [c.name, c.href]),
+    ).toEqual([
+      ["nav.publications", "/publications"],
+      ["nav.export", "/export"],
+    ]);
+    // 旧的数据集页不再是侧栏入口。
+    expect([...hrefs(false), ...hrefs(true)]).not.toContain("/datasets");
   });
 });
 
@@ -42,9 +61,15 @@ describe("nav dictionary", () => {
     expect(JSON.stringify(read("en-us"))).not.toMatch(/[぀-ヿ一-鿿]/);
   });
 
-  test("en-us airports, fixes, datasets and common have no CJK", () => {
+  test("en-us airports, fixes, publications, editor and common have no CJK", () => {
     const en = dict("en-us");
-    for (const ns of ["airports", "fixes", "datasets", "common"]) {
+    for (const ns of [
+      "airports",
+      "fixes",
+      "publications",
+      "editor",
+      "common",
+    ]) {
       expect(JSON.stringify(en[ns])).not.toMatch(/[぀-ヿ一-鿿]/);
     }
   });
@@ -53,6 +78,25 @@ describe("nav dictionary", () => {
     const keys = (locale: string) => flatten(read(locale)).sort();
     for (const locale of ["zh-tw", "en-us", "ja-jp"]) {
       expect(keys(locale)).toEqual(keys("zh-cn"));
+    }
+  });
+
+  test("every locale has the same publication and editor keys", () => {
+    for (const ns of ["publications", "editor", "overview"]) {
+      const keys = (locale: string) => flatten(dict(locale)[ns]).sort();
+      expect(keys("zh-cn").length).toBeGreaterThan(0);
+      for (const locale of ["zh-tw", "en-us", "ja-jp"]) {
+        expect(keys(locale)).toEqual(keys("zh-cn"));
+      }
+    }
+  });
+
+  test("the dataset namespaces are gone", () => {
+    for (const locale of ["zh-cn", "zh-tw", "en-us", "ja-jp"]) {
+      for (const ns of ["datasets", "revisions"]) {
+        expect(dict(locale)[ns]).toBeUndefined();
+      }
+      expect(dict(locale).nav.datasets).toBeUndefined();
     }
   });
 
@@ -73,11 +117,11 @@ describe("nav dictionary", () => {
       "fixes.count",
       "fixes.empty",
       "fixes.coords",
-      "datasets.title",
-      "datasets.description",
-      "datasets.created",
-      "datasets.yes",
-      "datasets.no",
+      "publications.title",
+      "publications.description",
+      "publications.empty",
+      "editor.title",
+      "editor.description",
       "common.loading",
       "common.error",
     ];
@@ -85,13 +129,7 @@ describe("nav dictionary", () => {
       path.split(".").reduce((o, k) => o[k], dict(locale));
     // Same characters in both scripts, so the zh-cn string is also correct.
     const shared: Record<string, string[]> = {
-      "zh-tw": [
-        "airports.variation",
-        "airports.runways",
-        "airports.noElev",
-        "datasets.yes",
-        "datasets.no",
-      ],
+      "zh-tw": ["airports.variation", "airports.runways", "airports.noElev"],
       "ja-jp": [],
     };
     for (const locale of ["zh-tw", "ja-jp"]) {
@@ -103,7 +141,7 @@ describe("nav dictionary", () => {
 
   test("zh-tw and ja-jp are not the zh-cn strings", () => {
     for (const locale of ["zh-tw", "ja-jp"]) {
-      for (const key of ["overview", "airports", "fixes", "datasets"]) {
+      for (const key of ["overview", "airports", "fixes", "publications"]) {
         expect(read(locale)[key]).not.toBe(read("zh-cn")[key]);
       }
     }

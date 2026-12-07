@@ -1,21 +1,21 @@
 <script setup lang="ts">
 /**
- * 数据编辑器左栏：登记表里的表，按父子关系排成一棵树，顶上一个搜索框。
+ * 发布编辑器左栏：`GET /aip/tables` 里的顶层版本表，顶上一个搜索框。
  *
- * 树完全照登记表长：`parent` 指向谁就挂在谁下面，标了 `onAirport` 的表挂在 `airport`
- * 下面（它们按 `icao` 随机场级联，和子表是同一种从属）。顺序是登记表的顺序 —— 那是
- * can-db 的克隆顺序，父表永远在子表前面，这里不重排。
+ * 只列顶层表：现行行和计划都按顶层实体走，子表的记录（程序点、空域顶点……）随父表的整行
+ * 一起读、一起改，没有自己的入口。组表下面一行小字写明它带哪些子表，免得找程序点的人以为
+ * 这里没有。顺序是登记表的顺序，这里不重排。
  *
- * 搜索时改成平铺：只剩几条的时候缩进没有意义，旁边写上它挂在谁下面。Enter 在只剩一
- * 张表时直接选中它。
+ * Enter 在只剩一张表时直接选中它。
  */
 import { computed, ref } from "vue";
-import type { TableSpec } from "@/lib/canDb";
+import type { VersionTable } from "@/lib/canDb";
 import type { Translator } from "@/lib/i18n";
+import { childTablesOf, topLevelTables } from "@/lib/publications";
 import SearchField from "@/components/ui/SearchField.vue";
 
 const props = defineProps<{
-  tables: TableSpec[];
+  tables: VersionTable[];
   current: string;
   t: Translator;
 }>();
@@ -23,49 +23,21 @@ const emit = defineEmits<{ pick: [name: string] }>();
 
 const query = ref("");
 
-interface Node {
-  spec: TableSpec;
-  depth: number;
-  /** 挂在哪张表下面；根表为空串。 */
-  under: string;
-}
-
-function upOf(spec: TableSpec): string {
-  if (spec.parent) return spec.parent.table;
-  if (spec.onAirport) return "airport";
-  return "";
-}
-
-const tree = computed<Node[]>(() => {
-  const names = new Set(props.tables.map((s) => s.name));
-  const children = new Map<string, TableSpec[]>();
-  const roots: TableSpec[] = [];
-  for (const spec of props.tables) {
-    const up = upOf(spec);
-    // 父表不在登记表里时当根表放，不让它从清单上消失。
-    if (up && names.has(up) && up !== spec.name) {
-      children.set(up, [...(children.get(up) ?? []), spec]);
-    } else {
-      roots.push(spec);
-    }
-  }
-  const out: Node[] = [];
-  const seen = new Set<string>();
-  const walk = (spec: TableSpec, depth: number, under: string) => {
-    if (seen.has(spec.name)) return;
-    seen.add(spec.name);
-    out.push({ spec, depth, under });
-    for (const child of children.get(spec.name) ?? [])
-      walk(child, depth + 1, spec.name);
-  };
-  for (const root of roots) walk(root, 0, "");
-  return out;
-});
+const entries = computed(() =>
+  topLevelTables(props.tables).map((spec) => ({
+    spec,
+    children: childTablesOf(props.tables, spec.name).map((c) => c.name),
+  })),
+);
 
 const shown = computed(() => {
   const needle = query.value.trim().toLowerCase();
-  if (!needle) return tree.value;
-  return tree.value.filter((node) => node.spec.name.includes(needle));
+  if (!needle) return entries.value;
+  return entries.value.filter(
+    (e) =>
+      e.spec.name.includes(needle) ||
+      e.children.some((c) => c.includes(needle)),
+  );
 });
 
 function onSubmit() {
@@ -90,33 +62,25 @@ function onSubmit() {
       {{ t("noTables") }}
     </p>
     <ul v-else class="space-y-px">
-      <li v-for="node in shown" :key="node.spec.name">
+      <li v-for="entry in shown" :key="entry.spec.name">
         <button
           type="button"
-          :aria-current="node.spec.name === current ? 'page' : undefined"
+          :aria-current="entry.spec.name === current ? 'page' : undefined"
           :class="[
-            'flex w-full items-center gap-1.5 rounded-control py-1.5 pr-2 text-left font-mono text-[0.8125rem] transition-colors focus-visible:outline-2 focus-visible:outline-can',
-            node.spec.name === current
+            'flex w-full flex-col items-start rounded-control px-2 py-1.5 text-left font-mono text-[0.8125rem] transition-colors focus-visible:outline-2 focus-visible:outline-can',
+            entry.spec.name === current
               ? 'bg-surface-sunken font-semibold text-ink'
               : 'text-muted hover:bg-surface-sunken hover:text-ink',
           ]"
-          :style="{
-            paddingLeft: `${0.5 + (query ? 0 : node.depth) * 0.875}rem`,
-          }"
-          @click="emit('pick', node.spec.name)"
+          @click="emit('pick', entry.spec.name)"
         >
+          <span class="w-full truncate">{{ entry.spec.name }}</span>
           <span
-            v-if="node.depth && !query"
-            class="text-faint"
-            aria-hidden="true"
-            >└</span
+            v-if="entry.children.length"
+            class="w-full truncate font-sans text-xs font-normal text-faint"
           >
-          <span class="min-w-0 flex-1 truncate">{{ node.spec.name }}</span>
-          <span
-            v-if="query && node.under"
-            class="truncate text-xs text-faint"
-            >{{ node.under }}</span
-          >
+            {{ t("childTablesHint", { tables: entry.children.join(", ") }) }}
+          </span>
         </button>
       </li>
     </ul>

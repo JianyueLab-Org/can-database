@@ -1,0 +1,329 @@
+---
+import AppLayout from "@/layouts/AppLayout.astro";
+import PageHeader from "@/components/PageHeader.astro";
+import EmptyState from "@jianyuelab-org/can-ui/components/EmptyState.vue";
+import AlertBox from "@jianyuelab-org/can-ui/components/AlertBox.vue";
+import Icon from "@jianyuelab-org/can-ui/components/Icon.vue";
+import { getLocale, useTranslations } from "@/lib/i18n";
+import { callDb } from "@/server/canDb";
+import { canManage } from "@/lib/config";
+import type { PublicationChange, PublicationDetail } from "@/lib/canDb";
+
+/**
+ * 一次发布写下的每一笔版本行 —— 只给 5 级「管理/编辑」，别的级别拿到 404 页。
+ *
+ * 服务端渲染，按 can-db 给的 `next` 游标往后翻（`?after=`）。改动按列列出：「改前」是同一个
+ * 来源范围截至生效期的那一版（没有就是 null），不是跨来源解析后的值 —— 和发布编辑器的预览
+ * 同一个说法。tombstone（撤回、压制、取消压制）只带键，不列列差量。
+ */
+if (!canManage(Astro.locals.user?.aipAccess ?? 0)) {
+  return Astro.rewrite("/404");
+}
+
+const raw = Astro.params.id ?? "";
+if (!/^[1-9][0-9]{0,18}$/.test(raw)) return Astro.rewrite("/404");
+const id = Number(raw);
+
+const afterParam = Number(Astro.url.searchParams.get("after"));
+const cursor = Number.isInteger(afterParam) && afterParam > 0 ? afterParam : 0;
+
+const result = await callDb<PublicationDetail>(
+  Astro,
+  `/api/v1/aip/publications/${id}?limit=100${cursor ? `&after=${cursor}` : ""}`,
+);
+if (result.status === 404) return Astro.rewrite("/404");
+
+const locale = getLocale(Astro.cookies);
+const t = useTranslations(locale, "publications");
+
+const publication = result.data?.publication ?? null;
+const changes = result.data?.changes ?? [];
+const next = result.data?.next ?? null;
+
+const KINDS = new Set([
+  "baseline",
+  "import",
+  "correction",
+  "withdrawal",
+  "restore",
+  "policy",
+]);
+const OPS = new Set(["upsert", "withdraw", "suppress", "unsuppress"]);
+const OP_BADGE: Record<string, string> = {
+  upsert: "badge badge-info",
+  withdraw: "badge badge-warning",
+  suppress: "badge badge-danger",
+  unsuppress: "badge badge-neutral",
+};
+
+const show = (value: unknown): string => {
+  if (value === undefined) return "";
+  if (value === null) return "null";
+  return typeof value === "string" ? value : JSON.stringify(value);
+};
+
+const keyText = (c: PublicationChange) =>
+  Object.entries(c.key ?? {})
+    .filter(([, v]) => v !== null && v !== "")
+    .map(([k, v]) => `${k}=${show(v)}`)
+    .join(" ");
+
+/** 簿记字段，不是列。 */
+const NOT_COLUMNS = new Set(["op", "children"]);
+
+/** 列级改动：两边都有的列只列值不同的；只有一边的整列列出。tombstone 不列。 */
+function diff(c: PublicationChange) {
+  if (c.op !== "upsert") return [];
+  const b = c.before ?? {};
+  const a = c.after ?? {};
+  const names = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter(
+    (n) => !NOT_COLUMNS.has(n),
+  );
+  return names
+    .filter(
+      (n) =>
+        !(n in b && n in a) || JSON.stringify(b[n]) !== JSON.stringify(a[n]),
+    )
+    .map((n) => ({
+      name: n,
+      hasBefore: n in b,
+      hasAfter: n in a,
+      before: n in b ? show(b[n]) : "",
+      after: n in a ? show(a[n]) : "",
+    }));
+}
+
+/** 子记录：按子表比条数，内容不同也算改动。 */
+function childDiff(c: PublicationChange) {
+  if (c.op !== "upsert") return [];
+  const b = (c.before?.children ?? {}) as Record<string, unknown[]>;
+  const a = (c.after?.children ?? {}) as Record<string, unknown[]>;
+  return [...new Set([...Object.keys(b), ...Object.keys(a)])]
+    .filter((n) => JSON.stringify(b[n] ?? []) !== JSON.stringify(a[n] ?? []))
+    .map((n) => ({
+      table: n,
+      before: c.before ? (b[n]?.length ?? 0) : "—",
+      after: a[n]?.length ?? 0,
+    }));
+}
+
+/** 列少的改动直接展开，一眼读完；多的收起。 */
+const OPEN_BELOW = 4;
+
+const fmt = (iso: string) =>
+  new Date(iso).toISOString().slice(0, 19).replace("T", " ");
+const title = t("detailTitle", { id });
+---
+
+<AppLayout title={title}>
+  <div class="w-full">
+    <PageHeader
+      title={title}
+      description={t("detailDescription")}
+      back={{ href: "/publications", label: t("back") }}
+    >
+      <Fragment slot="actions">
+        <a
+          href={`/publications/restore?publicationId=${id}`}
+          class="btn btn-secondary"
+        >
+          <Icon name="arrowPath" class="size-4" />
+          {t("restoreFrom")}
+        </a>
+      </Fragment>
+    </PageHeader>
+
+    {
+      !result.ok || !publication ? (
+        <AlertBox variant="danger" title={t("detailErrorTitle")}>
+          {t("error", { message: result.message ?? result.error ?? "" })}
+        </AlertBox>
+      ) : (
+        <>
+          <dl class="card mb-6 grid gap-4 p-4 text-sm sm:grid-cols-4">
+            <div>
+              <dt class="text-xs text-muted">{t("kindLabel")}</dt>
+              <dd class="mt-1">
+                {KINDS.has(publication.kind)
+                  ? t(`kind.${publication.kind}`)
+                  : publication.kind}
+                {publication.restores !== null && (
+                  <a
+                    href={`/publications/${publication.restores}`}
+                    class="link ml-2 text-xs"
+                  >
+                    {t("restores", { id: publication.restores })}
+                  </a>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-xs text-muted">{t("publishedAt")}</dt>
+              <dd class="tnum mt-1">{fmt(publication.publishedAt)}</dd>
+            </div>
+            <div>
+              <dt class="text-xs text-muted">{t("actor")}</dt>
+              <dd class="mt-1 font-mono">{publication.actor}</dd>
+            </div>
+            <div class="sm:col-span-4">
+              <dt class="text-xs text-muted">{t("note")}</dt>
+              <dd class="mt-1 break-words text-ink">{publication.note}</dd>
+            </div>
+          </dl>
+
+          {changes.length === 0 ? (
+            <div class="card">
+              <EmptyState
+                compact
+                title={cursor > 0 ? t("changesEnd") : t("noChanges")}
+                icon="documentText"
+              />
+            </div>
+          ) : (
+            <div
+              class="scroll-shadow-x relative overflow-x-auto"
+              style="--scroll-shadow-bg: var(--surface)"
+            >
+              <table class="data-table w-full text-sm">
+                <thead>
+                  <tr>
+                    <th>{t("opLabel")}</th>
+                    <th>{t("table")}</th>
+                    <th>{t("key")}</th>
+                    <th>{t("scope")}</th>
+                    <th>{t("effectiveAirac")}</th>
+                    <th>{t("diff")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {changes.map((c) => {
+                    const cols = diff(c);
+                    const kids = childDiff(c);
+                    return (
+                      <tr class="align-top">
+                        <td data-label={t("opLabel")}>
+                          <span class={OP_BADGE[c.op] ?? "badge badge-neutral"}>
+                            {OPS.has(c.op) ? t(`op.${c.op}`) : c.op}
+                          </span>
+                        </td>
+                        <td data-label={t("table")} class="font-mono">
+                          {c.table}
+                        </td>
+                        <td
+                          data-label={t("key")}
+                          class="break-all font-mono text-ink"
+                        >
+                          {keyText(c)}
+                        </td>
+                        <td
+                          data-label={t("scope")}
+                          class="whitespace-nowrap font-mono text-xs"
+                        >
+                          {c.sourceScope.layer}/{c.sourceScope.scopeKey}
+                          {c.sourceScope.manual && (
+                            <span class="badge badge-info ml-1 font-sans">
+                              {t("manual")}
+                            </span>
+                          )}
+                        </td>
+                        <td data-label={t("effectiveAirac")} class="tnum">
+                          {c.effectiveAirac}
+                        </td>
+                        <td data-label={t("diff")} class="min-w-64">
+                          {cols.length === 0 && kids.length === 0 ? (
+                            <span class="text-faint">{t("noDiff")}</span>
+                          ) : (
+                            <details open={cols.length < OPEN_BELOW}>
+                              <summary class="link cursor-pointer">
+                                {t("showDiff", { n: cols.length })}
+                              </summary>
+                              <dl class="mt-2 space-y-1.5 text-left text-xs">
+                                {cols.map((col) => (
+                                  <div class="rounded-control bg-surface-sunken px-2 py-1.5">
+                                    <dt class="font-mono text-muted">
+                                      {col.name}
+                                    </dt>
+                                    <dd class="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-mono">
+                                      {col.hasBefore && (
+                                        <span
+                                          class="break-all text-danger line-through decoration-1"
+                                          title={t("before")}
+                                        >
+                                          <span class="sr-only">
+                                            {t("before")}:{" "}
+                                          </span>
+                                          {col.before}
+                                        </span>
+                                      )}
+                                      {col.hasBefore && col.hasAfter && (
+                                        <span
+                                          class="text-faint"
+                                          aria-hidden="true"
+                                        >
+                                          →
+                                        </span>
+                                      )}
+                                      {col.hasAfter && (
+                                        <span
+                                          class="break-all text-success"
+                                          title={t("after")}
+                                        >
+                                          <span class="sr-only">
+                                            {t("after")}:{" "}
+                                          </span>
+                                          {col.after}
+                                        </span>
+                                      )}
+                                    </dd>
+                                  </div>
+                                ))}
+                              </dl>
+                              {kids.length > 0 && (
+                                <ul class="mt-2 space-y-0.5 text-xs text-muted">
+                                  {kids.map((k) => (
+                                    <li>{t("children", k)}</li>
+                                  ))}
+                                </ul>
+                              )}
+                            </details>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {(cursor > 0 || next) && (
+            <nav
+              class="mt-4 flex items-center justify-between gap-3"
+              aria-label={t("pagination")}
+            >
+              {cursor > 0 ? (
+                <a href={`/publications/${id}`} class="btn btn-secondary">
+                  <Icon name="chevronDoubleLeft" class="size-4" />
+                  {t("firstChanges")}
+                </a>
+              ) : (
+                <span />
+              )}
+              {next ? (
+                <a
+                  href={`/publications/${id}?after=${next}`}
+                  class="btn btn-secondary"
+                >
+                  {t("moreChanges")}
+                  <Icon name="chevronRight" class="size-4" />
+                </a>
+              ) : (
+                <span class="text-sm text-faint">{t("changesEnd")}</span>
+              )}
+            </nav>
+          )}
+        </>
+      )
+    }
+  </div>
+</AppLayout>

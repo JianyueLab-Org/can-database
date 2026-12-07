@@ -10,6 +10,7 @@ import Icon from "@jianyuelab-org/can-ui/components/Icon.vue";
 import { getLocale, getMessages, useTranslations } from "@/lib/i18n";
 import { buildNavigation } from "@/lib/nav";
 import { callDb } from "@/server/canDb";
+import { canManage } from "@/lib/config";
 import { isRestricted, type Overview } from "@/lib/canDb";
 
 /**
@@ -23,18 +24,22 @@ const t = useTranslations(locale, "overview");
 const tRoot = useTranslations(locale);
 const messages = getMessages(locale, "overview");
 
-// 一条路由把这一页要的全部答出来。**这里不再推导任何东西** —— 「哪一期是活的」
+// 一条路由把这一页要的全部答出来。**这里不再推导任何东西** —— 「哪个来源在服务」
 // 是一条关于这批数据的规则，归 can-db（见 internal/aip 的 Overview）。
 const result = await callDb<Overview>(Astro, "/api/v1/aip/overview");
 const overview = result.ok ? result.data : null;
-const datasets = overview?.datasets ?? 0;
+/** 看得见的来源范围数（can-db 沿用 `datasets` 这个字段名）。 */
+const sources = overview?.datasets ?? 0;
 const active = overview?.active ?? [];
 const liveAirac = overview?.liveAirac ?? null;
 const totalAirports = overview?.airports ?? 0;
 
 // 工具入口取自侧栏那一份（`lib/nav.ts`），名字和图标因此和侧栏一字不差；这里只补
-// 一句用途。总览自己不列。
-const tools = buildNavigation(tRoot)
+// 一句用途。总览自己不列。发布管理和侧栏一样只对 5 级列出。
+const tools = buildNavigation(
+  tRoot,
+  canManage(Astro.locals.user?.aipAccess ?? 0),
+)
   .flatMap((item) => item.children ?? [])
   .map((item) => ({
     ...item,
@@ -60,7 +65,7 @@ const tools = buildNavigation(tRoot)
             {t("error", { message: result.message ?? result.error ?? "" })}
           </AlertBox>
         </div>
-      ) : datasets === 0 ? (
+      ) : sources === 0 ? (
         <div class="card mb-8">
           <EmptyState
             title={t("noDataTitle")}
@@ -70,8 +75,8 @@ const tools = buildNavigation(tRoot)
         </div>
       ) : (
         <>
-          {/* can-ui 的 `StatCard`，不再手抄一份。第三块挂 `href` 指向 `/datasets`
-              —— 一个总览页上的数字，人看见了下一步就是想看清单。 */}
+          {/* can-ui 的 `StatCard`，不再手抄一份。来源数不挂链接：它的清单就在下面，
+              而发布管理只给 5 级。 */}
           <div class="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
             <StatCard
               label={t("airacLive")}
@@ -86,11 +91,10 @@ const tools = buildNavigation(tRoot)
             {/* 手机上两列放三块，第三块单独一行占满，不留半格空。 */}
             <StatCard
               class="col-span-2 sm:col-span-1"
-              label={t("datasets")}
-              value={datasets}
+              label={t("sources")}
+              value={sources}
               icon="squares2x2"
               accent="neutral"
-              href="/datasets"
             />
           </div>
 
@@ -100,8 +104,8 @@ const tools = buildNavigation(tRoot)
               count={active.length}
               note={t("activeNote")}
             />
-            {/* 有数据集、却没有一期在生效，是一种要说出来的状态：全部都还在 loading 或
-                都停用了。它和「还没导入」不是一回事。 */}
+            {/* 有来源、却没有一个在机场上胜出，是一种要说出来的状态：比如只导入了机位
+                或航图。它和「还没导入」不是一回事。 */}
             {active.length === 0 ? (
               <div class="card">
                 <EmptyState
@@ -131,7 +135,7 @@ const tools = buildNavigation(tRoot)
                       >
                         {d.redistributable ? t("open") : t("licensed")}
                       </span>
-                      {/* 官方汇编要一眼分得出来，和数据集页同一条。 */}
+                      {/* 官方汇编要一眼分得出来。 */}
                       {isRestricted(d.minAccess) && (
                         <span class="badge badge-danger">
                           {t("restricted")}

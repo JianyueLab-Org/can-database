@@ -7,6 +7,7 @@ import {
   allowed,
   canApiEntry,
   lookup,
+  upstreamTimeout,
 } from "../pages/api/v1/[...path]";
 
 /**
@@ -53,7 +54,7 @@ function sources(): Array<{ file: string; text: string }> {
  * 从一处字面量里取出反代路径。
  *
  * `${…}` 按表达式换成一个能过 `ALLOW_PATTERNS` 的样例值：名字里带 `table` 的换成
- * `airport`，带 `id` 的换成 `1`（数据集 id），其余换成 `ZBAA`（ICAO 或包名）。换成空串
+ * `airport`，带 `id` 的换成 `1`，其余换成 `ZBAA`（ICAO 或包名）。换成空串
  * 会让 `airports/${icao}/ground` 塌成 `airports//ground`，测试就会为了一个不存在的形状
  * 而红。
  */
@@ -115,33 +116,47 @@ describe("白名单自己", () => {
     expect(lookup("aip/sectors/network/resolve")).toBeDefined();
   });
 
-  test("精确路径表里没有写方法", () => {
-    /* 写方法只在 `ALLOW_PATTERNS` 里 `aip/datasets/{id}…` 那几条、地面要素的 PUT 和 OSM 导入的 POST 上（5 级写界面）。
+  test("精确路径表里的写方法只有发布那三条", () => {
+    /* 写方法只在发布管理的三条 POST（这张表）、地面要素的 PUT 和 OSM 导入的 POST（`ALLOW_PATTERNS`）上，全是 5 级写界面。
      * 签退那条（POST）不在这张表里，它走 `AUTH_PATHS`、转给 can-api。 */
     const writes = Object.entries(ALLOW_LIST).filter(([, a]) =>
       a.methods.some((m) => m !== "GET"),
     );
-    expect(writes.map(([p]) => p)).toEqual([]);
+    expect(writes.map(([p, a]) => [p, a.methods])).toEqual([
+      ["aip/publications/plan", ["POST"]],
+      ["aip/publications/publish", ["POST"]],
+      ["aip/publications/restore/plan", ["POST"]],
+    ]);
   });
 
   test("写方法只放行 5 级写界面的那几条", () => {
-    expect(lookup("aip/datasets/12")?.methods).toEqual(["PATCH", "DELETE"]);
-    for (const op of ["activate", "supersede", "clone"]) {
-      expect(lookup(`aip/datasets/12/${op}`)?.methods).toEqual(["POST"]);
-    }
-    // 修订记录、登记表、AIRAC 日历由页面 frontmatter 经 `callDb` 取，不走反代。
-    expect(lookup("aip/datasets/12/revisions")).toBeUndefined();
-    expect(lookup("aip/tables")).toBeUndefined();
-    expect(lookup("aip/datasets/12/tables/runway/rows")?.methods).toEqual([
-      "GET",
-      "POST",
-      "PATCH",
-      "DELETE",
-    ]);
     const writable = ALLOW_PATTERNS.filter((a) =>
       a.methods.some((m) => m !== "GET"),
     );
-    expect(writable).toHaveLength(5);
+    expect(writable).toHaveLength(2);
+    // 编辑器的行列表只许 GET；改动一律走发布计划。
+    expect(lookup("aip/tables/fix/rows")?.methods).toEqual(["GET"]);
+    expect(lookup("aip/tables/route_restriction/rows")?.methods).toEqual([
+      "GET",
+    ]);
+    // 登记表、发布历史和单次发布由页面 frontmatter 经 `callDb` 取，不走反代。
+    expect(lookup("aip/tables")).toBeUndefined();
+    expect(lookup("aip/publications")).toBeUndefined();
+    expect(lookup("aip/publications/41")).toBeUndefined();
+  });
+
+  test("数据集的旧路由一条都不剩", () => {
+    for (const path of [
+      "aip/datasets",
+      "aip/datasets/12",
+      "aip/datasets/12/activate",
+      "aip/datasets/12/supersede",
+      "aip/datasets/12/clone",
+      "aip/datasets/12/revisions",
+      "aip/datasets/12/tables/runway/rows",
+    ]) {
+      expect(allowed(path)).toBeUndefined();
+    }
   });
 
   test("地面要素编辑器的四条", () => {
@@ -155,12 +170,26 @@ describe("白名单自己", () => {
     expect(lookup("aip/airports/ZBAA/ground/source/1")).toBeUndefined();
   });
 
-  test("写路径的动态段收得紧", () => {
-    expect(lookup("aip/datasets/abc")).toBeUndefined();
-    expect(lookup("aip/datasets/12/delete")).toBeUndefined();
-    expect(lookup("aip/datasets/12/tables/Runway/rows")).toBeUndefined();
-    expect(lookup("aip/datasets/12/tables/../rows")).toBeUndefined();
-    expect(lookup("aip/datasets/12/tables/runway/rows/1")).toBeUndefined();
+  test("编辑器路径的动态段收得紧", () => {
+    expect(lookup("aip/tables/Fix/rows")).toBeUndefined();
+    expect(lookup("aip/tables/../rows")).toBeUndefined();
+    expect(lookup("aip/tables/fix/rows/1")).toBeUndefined();
+    expect(lookup("aip/tables/fix")).toBeUndefined();
+    expect(
+      lookup("aip/tables/fix/rows/../../publications/plan"),
+    ).toBeUndefined();
+    expect(lookup("aip/publications/plan/x")).toBeUndefined();
+    expect(lookup("aip/publications/restore")).toBeUndefined();
+    expect(lookup("aip/publications/41/publish")).toBeUndefined();
+  });
+
+  test("航图文件走 chart_file_version 的 id，只许 GET", () => {
+    expect(lookup("aip/charts/12/file")?.methods).toEqual(["GET"]);
+    expect(lookup("aip/charts/abc/file")).toBeUndefined();
+    expect(lookup("aip/charts/12")).toBeUndefined();
+    expect(lookup("aip/charts/12/file/x")).toBeUndefined();
+    expect(lookup("aip/charts/../datasets/file")).toBeUndefined();
+    expect(upstreamTimeout("aip/charts/12/file")).toBe(120_000);
   });
 
   test("路径里带 .. 的过不去", () => {

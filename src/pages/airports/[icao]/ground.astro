@@ -10,7 +10,7 @@ import type { AirportDetail } from "@/lib/canDb";
 /**
  * 一个机场的地面要素编辑器 —— 只给 5 级「管理/编辑」。
  *
- * 别的级别拿到的是 404 页，和 `/datasets/[id]/edit` 一样。真正的写门槛在 can-db 的
+ * 别的级别拿到的是 404 页，和 `/publications` 那几页一样。真正的写门槛在 can-db 的
  * `withWrite`，这里只决定渲不渲染。
  *
  * 机场详情只取来定视野（参考点）和提示里的 FIR；要素由岛屿自己经反代取。
