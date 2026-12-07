@@ -636,6 +636,7 @@
     "publicationId": "截至哪次发布",
     "publicationIdHint": "可选。留空 = 截至目标周期的最新状态。",
     "invalidPublication": "发布号是正整数。",
+    "publicationTooLarge": "发布号太大，超出了能准确处理的范围。",
     "restorePlan": "生成恢复计划",
     "restoreTables": "恢复的表",
     "restoreScopes": "恢复的来源范围 id（逗号分隔）",

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type {
+  ApiResult,
   PlanChange,
   TableColumn,
   VersionRow,
@@ -8,13 +9,16 @@ import type {
 import {
   canonical,
   draftId,
+  draftRevision,
   entityKey,
+  findResolved,
   fromInput,
   collectRow,
   loadChildRecords,
   newChildRecord,
   InputError,
   isHeadConflict,
+  parsePublicationId,
   parseScopeIds,
   planBody,
   planRows,
@@ -28,6 +32,7 @@ import {
   rowsQuery,
   toInput,
   topLevelTables,
+  withoutPublished,
   type DraftEntry,
 } from "./publications";
 
@@ -366,6 +371,122 @@ describe("restore body", () => {
     expect(parseScopeIds("3, 4 x 4")).toEqual(null);
     expect(parseScopeIds(" 3, 4 4 ")).toEqual([3, 4]);
     expect(parseScopeIds("")).toEqual([]);
+  });
+
+  test("a publication bound must survive conversion to a number exactly", () => {
+    expect(parsePublicationId("  ")).toBeUndefined();
+    expect(parsePublicationId(" 42 ")).toBe(42);
+    expect(parsePublicationId("9007199254740991")).toBe(9007199254740991);
+    expect(parsePublicationId("9007199254740993")).toBe("tooLarge");
+    expect(parsePublicationId("9999999999999999999")).toBe("tooLarge");
+    expect(parsePublicationId("0")).toBe("invalid");
+    expect(parsePublicationId("1e3")).toBe("invalid");
+  });
+});
+
+describe("findResolved", () => {
+  /* A nullable key column: NULL is not sent as a filter, so other keys share the result set. */
+  const NAVAID: VersionTable = {
+    name: "navaid",
+    entity: [col("ident", "text", false), col("country", "text")],
+    data: [],
+  };
+  const navaid = (country: string | null): VersionRow => ({
+    ...resolvedFix,
+    values: { ident: "TESTB", country },
+  });
+  const ok = (data: VersionRow[]): ApiResult<VersionRow[]> => ({
+    ok: true,
+    data,
+    licence: null,
+    nextCursor: null,
+  });
+
+  test("pages past the first page until the exact key turns up", async () => {
+    const pages = [
+      [navaid("AA"), navaid("BB")],
+      [navaid("CC"), navaid(null)],
+    ];
+    const queries: string[] = [];
+    const found = await findResolved(
+      NAVAID,
+      { ident: "TESTB", country: null },
+      "2609",
+      async (_table, query) => {
+        queries.push(query);
+        return ok(pages[queries.length - 1] ?? []);
+      },
+      2,
+    );
+    expect(found).toEqual({ ok: true, row: navaid(null) });
+    expect(queries).toHaveLength(2);
+    expect(new URLSearchParams(queries[1]).get("offset")).toBe("2");
+    expect(new URLSearchParams(queries[1]).has("country")).toBe(false);
+  });
+
+  test("stops at a short page when the key is absent", async () => {
+    let calls = 0;
+    const found = await findResolved(
+      NAVAID,
+      { ident: "TESTB", country: null },
+      "2609",
+      async () => {
+        calls += 1;
+        return ok(calls === 1 ? [navaid("AA"), navaid("BB")] : [navaid("CC")]);
+      },
+      2,
+    );
+    expect(found).toEqual({ ok: true, row: null });
+    expect(calls).toBe(2);
+  });
+
+  test("a failed page is an error, not an absent entity", async () => {
+    let calls = 0;
+    const found = await findResolved(
+      NAVAID,
+      { ident: "TESTB", country: null },
+      "2609",
+      async () => {
+        calls += 1;
+        return calls === 1
+          ? ok([navaid("AA"), navaid("BB")])
+          : { ok: false, status: 502, error: "upstream", message: "坏了" };
+      },
+      2,
+    );
+    expect(found).toMatchObject({ ok: false, status: 502, message: "坏了" });
+  });
+});
+
+describe("draft revision", () => {
+  test("a response stamped before a draft change is stale", () => {
+    const revision = draftRevision();
+    const before = revision.stamp();
+    expect(revision.current(before)).toBe(true);
+    revision.bump();
+    expect(revision.current(before)).toBe(false);
+    expect(revision.current(revision.stamp())).toBe(true);
+  });
+
+  test("publishing removes only the entries that were planned", () => {
+    const entry = (ident: string): DraftEntry => ({
+      table: "fix",
+      op: "suppress",
+      key: { ident, fir: "ZZZZ" },
+      values: null,
+      children: null,
+      resolved: null,
+    });
+    const a = entry("TESTA");
+    const b = entry("TESTB");
+    const planned = [a, b];
+    const replacedB = entry("TESTB");
+    const added = entry("TESTC");
+    const left = withoutPublished([a, replacedB, added], planned);
+    expect(left).toHaveLength(2);
+    expect(left[0]).toBe(replacedB);
+    expect(left[1]).toBe(added);
+    expect(withoutPublished(planned, planned)).toEqual([]);
   });
 });
 

@@ -636,6 +636,7 @@
     "publicationId": "截至哪次發布",
     "publicationIdHint": "可選。留空 = 截至目標週期的最新狀態。",
     "invalidPublication": "發布號是正整數。",
+    "publicationTooLarge": "發布號太大，超出了能準確處理的範圍。",
     "restorePlan": "產生恢復計畫",
     "restoreTables": "恢復的表",
     "restoreScopes": "恢復的來源範圍 id（逗號分隔）",

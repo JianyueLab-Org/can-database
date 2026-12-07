@@ -15,6 +15,7 @@ import { createTranslator } from "@/lib/i18n";
 import type { AiracCalendar, Plan, VersionTable } from "@/lib/canDb";
 import {
   isHeadConflict,
+  parsePublicationId,
   parseScopeIds,
   planRestore,
   previewItems,
@@ -71,9 +72,13 @@ async function makePlan() {
     error.value = t("invalidAirac");
     return;
   }
-  const bound = publicationId.value.trim();
-  if (bound && !/^[1-9][0-9]{0,18}$/.test(bound)) {
+  const bound = parsePublicationId(publicationId.value);
+  if (bound === "invalid") {
     error.value = t("invalidPublication");
+    return;
+  }
+  if (bound === "tooLarge") {
+    error.value = t("publicationTooLarge");
     return;
   }
   if (!reason.value.trim()) {
@@ -93,7 +98,7 @@ async function makePlan() {
   busy.value = true;
   const result = await planRestore({
     targetAirac: targetAirac.value,
-    ...(bound ? { publicationId: Number(bound) } : {}),
+    ...(bound === undefined ? {} : { publicationId: bound }),
     effectiveAirac: effectiveAirac.value,
     ...only,
     reason: reason.value.trim(),

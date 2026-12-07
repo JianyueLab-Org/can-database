@@ -636,6 +636,7 @@
     "publicationId": "As of publication",
     "publicationIdHint": "Optional. Blank = the latest state for the target cycle.",
     "invalidPublication": "A publication number is a positive integer.",
+    "publicationTooLarge": "That publication number is too large to handle exactly.",
     "restorePlan": "Plan restore",
     "restoreTables": "Tables to restore",
     "restoreScopes": "Source scope ids to restore (comma-separated)",

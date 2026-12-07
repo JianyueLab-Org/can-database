@@ -45,10 +45,11 @@ import type {
   VersionTable,
 } from "@/lib/canDb";
 import {
-  canonical,
   childColumns,
   childTablesOf,
   draftId,
+  draftRevision,
+  findResolved,
   entityKey,
   collectRow,
   loadChildRecords,
@@ -69,6 +70,7 @@ import {
   sameTarget,
   toInput,
   topLevelTables,
+  withoutPublished,
   type DraftEntry,
   type ManualTarget,
   type PreviewItem,
@@ -136,6 +138,20 @@ const inDraft = computed(
 );
 /** 草稿非空时周期和层锁住：草稿里的「现行」是按这一期读的。 */
 const settingsLocked = computed(() => draft.value.length > 0);
+/** 等计划、重读现行行时草稿变了，回来的结果作废（见 `makePlan`）。 */
+const revision = draftRevision();
+/**
+ * 发布期间草稿不能改：发布的是计划生成时的那份草稿，成功后只拿掉那几笔；期间放进来的一笔看上去在
+ * 草稿里，实际不在这次发布里。
+ */
+const draftLocked = computed(() => publishBusy.value);
+
+/** 草稿的唯一写入口：每次都换修订号、作废手上的计划。 */
+function setDraft(next: DraftEntry[]) {
+  draft.value = next;
+  revision.bump();
+  discardPlan();
+}
 
 const filtered = computed(() =>
   (spec.value?.entity ?? []).some((c) => (filter[c.name] ?? "").trim()),
@@ -247,26 +263,10 @@ const isNumeric = (col: TableColumn) =>
 
 /**
  * 这个实体现在由谁服务。新增和按键操作时用：输入的键可能正是一条导入的实体，预览要把它
- * 的现行行摆出来。键里的 NULL 不能当筛选（按文本比较），所以多取几条再按整个键对。
+ * 的现行行摆出来。逐页找的规则和失败的处理见 `findResolved`。
  */
-async function lookupResolved(
-  s: VersionTable,
-  key: Row,
-): Promise<VersionRow | null> {
-  const strings = Object.fromEntries(
-    Object.entries(key).map(([k, v]) => [k, v === null ? "" : String(v)]),
-  );
-  const result = await loadRows(
-    s.name,
-    rowsQuery(s, strings, effectiveAirac.value, 20, 0),
-  );
-  if (!result.ok) return null;
-  const want = canonical(key);
-  return (
-    (result.data ?? []).find(
-      (r) => canonical(entityKey(s, r.values)) === want,
-    ) ?? null
-  );
+function lookupResolved(s: VersionTable, key: Row) {
+  return findResolved(s, key, effectiveAirac.value);
 }
 
 /* --------------------------------------------------------------- 表单 */
@@ -407,7 +407,7 @@ async function focusError() {
 
 async function toDraft() {
   const s = formSpec.value;
-  if (!s || !formMode.value) return;
+  if (!s || !formMode.value || draftLocked.value) return;
   formError.value = "";
   errorColumn.value = "";
   childError.value = null;
@@ -461,24 +461,31 @@ async function toDraft() {
   let resolved = formResolved.value;
   if (formMode.value !== "edit") {
     formBusy.value = true;
-    resolved = await lookupResolved(s, key);
+    const found = await lookupResolved(s, key);
     formBusy.value = false;
+    if (!found.ok) {
+      formError.value = found.message;
+      return;
+    }
+    resolved = found.row;
   }
+  if (draftLocked.value) return;
   const op = formOp.value;
   const refused = admit(s.name, key, resolved, op);
   if (refused) {
     formError.value = refused;
     return;
   }
-  draft.value = putEntry(draft.value, {
-    table: s.name,
-    op,
-    key,
-    values: op === "upsert" ? values : null,
-    children: op === "upsert" && s.group ? children : null,
-    resolved,
-  });
-  discardPlan();
+  setDraft(
+    putEntry(draft.value, {
+      table: s.name,
+      op,
+      key,
+      values: op === "upsert" ? values : null,
+      children: op === "upsert" && s.group ? children : null,
+      resolved,
+    }),
+  );
   formMode.value = null;
 }
 
@@ -522,27 +529,28 @@ function admit(
 
 function quick(row: VersionRow, op: VersionOp) {
   const s = spec.value;
-  if (!s) return;
+  if (!s || draftLocked.value) return;
   const key = entityKey(s, row.values);
   const refused = admit(s.name, key, row, op);
   if (refused) {
     notice.value = { variant: "danger", text: refused };
     return;
   }
-  draft.value = putEntry(draft.value, {
-    table: s.name,
-    op,
-    key,
-    values: null,
-    children: null,
-    resolved: row,
-  });
-  discardPlan();
+  setDraft(
+    putEntry(draft.value, {
+      table: s.name,
+      op,
+      key,
+      values: null,
+      children: null,
+      resolved: row,
+    }),
+  );
 }
 
 function editEntry(entry: DraftEntry) {
   const s = byName.value.get(entry.table);
-  if (!s) return;
+  if (!s || draftLocked.value) return;
   openForm(
     entry.resolved && entry.op === "upsert"
       ? "edit"
@@ -555,19 +563,21 @@ function editEntry(entry: DraftEntry) {
 }
 
 function removeEntry(index: number) {
-  draft.value = draft.value.filter((_, i) => i !== index);
-  discardPlan();
+  if (draftLocked.value) return;
+  setDraft(draft.value.filter((_, i) => i !== index));
 }
 
 function clearDraft() {
-  draft.value = [];
-  discardPlan();
+  if (draftLocked.value) return;
+  setDraft([]);
 }
 
 /* --------------------------------------------------------------- 计划与发布 */
 
 const reason = ref("");
 const plan = ref<Plan | null>(null);
+/** 生成 `plan` 时交上去的那份草稿：预览按它对，发布成功后只从草稿里拿掉它。 */
+const planned = ref<DraftEntry[]>([]);
 const items = ref<PreviewItem[]>([]);
 const planBusy = ref(false);
 const planError = ref("");
@@ -576,6 +586,7 @@ const publishBusy = ref(false);
 
 function discardPlan() {
   plan.value = null;
+  planned.value = [];
   items.value = [];
   planError.value = "";
   conflict.value = false;
@@ -586,6 +597,8 @@ async function makePlan() {
     planError.value = t("reasonRequired");
     return;
   }
+  const stamp = revision.stamp();
+  const entries = draft.value;
   planBusy.value = true;
   planError.value = "";
   conflict.value = false;
@@ -594,11 +607,13 @@ async function makePlan() {
       effectiveAirac: effectiveAirac.value,
       target: { ...target },
       reason: reason.value,
-      entries: draft.value,
+      entries,
       tables: props.tables,
     }),
   );
   planBusy.value = false;
+  // 等待期间草稿改过：这份计划说的是旧草稿，丢掉，成员按新草稿再生成一次。
+  if (!revision.current(stamp)) return;
   if (!result.ok) {
     planError.value = result.constraint
       ? `${t("constraint", { constraint: result.constraint })}：${result.message}`
@@ -606,27 +621,41 @@ async function makePlan() {
     return;
   }
   plan.value = result.data;
-  items.value = previewItems(result.data.changes, draft.value, props.tables);
+  planned.value = entries;
+  items.value = previewItems(result.data.changes, entries, props.tables);
 }
 
 /** 409 之后：先重读草稿里每个实体的现行行（别人刚发布过，旧的那份不算数了），再生成计划。 */
 async function replan() {
+  const stamp = revision.stamp();
   planBusy.value = true;
   const refreshed: DraftEntry[] = [];
   for (const entry of draft.value) {
     const s = byName.value.get(entry.table);
-    refreshed.push(
-      s ? { ...entry, resolved: await lookupResolved(s, entry.key) } : entry,
-    );
+    if (!s) {
+      refreshed.push(entry);
+      continue;
+    }
+    const found = await lookupResolved(s, entry.key);
+    if (!revision.current(stamp)) {
+      planBusy.value = false;
+      return;
+    }
+    if (!found.ok) {
+      planBusy.value = false;
+      planError.value = found.message;
+      return;
+    }
+    refreshed.push({ ...entry, resolved: found.row });
   }
-  draft.value = refreshed;
-  discardPlan();
+  setDraft(refreshed);
   await makePlan();
 }
 
 async function publish() {
   const p = plan.value;
   if (!p) return;
+  const published = planned.value;
   publishBusy.value = true;
   planError.value = "";
   const result = await publishPlans([p.id], p.head);
@@ -642,8 +671,7 @@ async function publish() {
     text: t("published", { id }),
     href: `/publications/${id}`,
   };
-  draft.value = [];
-  discardPlan();
+  setDraft(withoutPublished(draft.value, published));
   reason.value = "";
   load();
 }
@@ -836,6 +864,7 @@ async function publish() {
               <button
                 type="button"
                 class="btn btn-secondary h-9"
+                :disabled="draftLocked"
                 @click="openForm('key', spec, { op: 'suppress' })"
               >
                 {{ t("keyOp") }}
@@ -843,6 +872,7 @@ async function publish() {
               <button
                 type="button"
                 class="btn btn-primary h-9"
+                :disabled="draftLocked"
                 @click="openForm('add', spec)"
               >
                 <Icon name="plus" class="size-4" />
@@ -929,6 +959,7 @@ async function publish() {
                           class="icon-button size-8"
                           :aria-label="`${t('editRow')} ${keyLabel(entityKey(spec, row.values))}`"
                           :title="t('editRow')"
+                          :disabled="draftLocked"
                           @click="openForm('edit', spec, { row })"
                         >
                           <Icon name="pencilSquare" class="size-4" />
@@ -939,6 +970,7 @@ async function publish() {
                           class="icon-button size-8"
                           :aria-label="`${t('withdrawRow')} ${keyLabel(entityKey(spec, row.values))}`"
                           :title="t('withdrawRow')"
+                          :disabled="draftLocked"
                           @click="quick(row, 'withdraw')"
                         >
                           <Icon name="arrowPath" class="size-4" />
@@ -948,6 +980,7 @@ async function publish() {
                           class="icon-button size-8 hover:text-danger"
                           :aria-label="`${t('suppressRow')} ${keyLabel(entityKey(spec, row.values))}`"
                           :title="t('suppressRow')"
+                          :disabled="draftLocked"
                           @click="quick(row, 'suppress')"
                         >
                           <Icon name="xCircle" class="size-4" />
@@ -1031,34 +1064,40 @@ async function publish() {
                 </tbody>
               </table>
             </div>
-
-            <div
-              v-if="offset > 0 || hasNext"
-              class="tnum flex flex-wrap items-center gap-2 text-sm text-muted"
-            >
-              <span class="mr-auto">{{
-                t("shown", { from: offset + 1, to: offset + rows.length })
-              }}</span>
-              <button
-                type="button"
-                class="btn btn-secondary h-8 px-2.5 text-xs"
-                :disabled="offset === 0"
-                @click="turnTo(offset - PAGE)"
-              >
-                <Icon name="chevronLeft" class="size-4" />
-                {{ t("prev") }}
-              </button>
-              <button
-                type="button"
-                class="btn btn-secondary h-8 px-2.5 text-xs"
-                :disabled="!hasNext"
-                @click="turnTo(offset + PAGE)"
-              >
-                {{ t("next") }}
-                <Icon name="chevronRight" class="size-4" />
-              </button>
-            </div>
           </template>
+
+          <!--
+            翻页放在行列表外面：一页正好 50 行时 hasNext 会多翻一页，那一页是空的，翻页条跟着行
+            一起消失就回不去了。
+          -->
+          <div
+            v-if="rows && !loading && !loadError && (offset > 0 || hasNext)"
+            class="tnum flex flex-wrap items-center gap-2 text-sm text-muted"
+          >
+            <span class="mr-auto">{{
+              rows.length
+                ? t("shown", { from: offset + 1, to: offset + rows.length })
+                : ""
+            }}</span>
+            <button
+              type="button"
+              class="btn btn-secondary h-8 px-2.5 text-xs"
+              :disabled="offset === 0"
+              @click="turnTo(offset - PAGE)"
+            >
+              <Icon name="chevronLeft" class="size-4" />
+              {{ t("prev") }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary h-8 px-2.5 text-xs"
+              :disabled="!hasNext"
+              @click="turnTo(offset + PAGE)"
+            >
+              {{ t("next") }}
+              <Icon name="chevronRight" class="size-4" />
+            </button>
+          </div>
         </template>
       </section>
     </div>
@@ -1076,6 +1115,7 @@ async function publish() {
           v-if="draft.length && !plan"
           type="button"
           class="btn btn-ghost h-8 px-2.5 text-xs"
+          :disabled="draftLocked"
           @click="clearDraft"
         >
           {{ t("draftClear") }}
@@ -1103,6 +1143,7 @@ async function publish() {
             <button
               type="button"
               class="btn btn-ghost h-8 px-2.5 text-xs"
+              :disabled="draftLocked"
               @click="editEntry(entry)"
             >
               {{ t("draftEdit") }}
@@ -1112,6 +1153,7 @@ async function publish() {
               class="icon-button size-8 hover:text-danger"
               :aria-label="`${t('draftRemove')} ${keyLabel(entry.key)}`"
               :title="t('draftRemove')"
+              :disabled="draftLocked"
               @click="removeEntry(index)"
             >
               <Icon name="xMark" class="size-4" />
@@ -1282,7 +1324,7 @@ async function publish() {
             type="submit"
             form="row-form"
             class="btn btn-primary"
-            :disabled="formBusy"
+            :disabled="formBusy || draftLocked"
           >
             {{ t("toDraft") }}
           </button>

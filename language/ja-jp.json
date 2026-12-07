@@ -636,6 +636,7 @@
     "publicationId": "時点とする公開",
     "publicationIdHint": "任意。空欄 = 復元先サイクルの最新の状態。",
     "invalidPublication": "公開番号は正の整数です。",
+    "publicationTooLarge": "公開番号が大きすぎて正確に扱えません。",
     "restorePlan": "復元計画を作成",
     "restoreTables": "復元するテーブル",
     "restoreScopes": "復元するソーススコープ ID（カンマ区切り）",

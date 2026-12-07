@@ -87,6 +87,21 @@ export function parseScopeIds(raw: string): number[] | null {
 }
 
 /**
+ * 恢复表单里「截至哪次发布」：留空是 `undefined`（截至目标周期的最新状态），认不出是
+ * `"invalid"`，超出 JavaScript 能精确表示的整数是 `"tooLarge"`（`Number` 会把
+ * 9007199254740993 悄悄变成 …992，恢复到的就是另一次发布）。
+ */
+export function parsePublicationId(
+  raw: string,
+): number | undefined | "invalid" | "tooLarge" {
+  const bound = raw.trim();
+  if (!bound) return undefined;
+  if (!/^[1-9][0-9]{0,18}$/.test(bound)) return "invalid";
+  const id = Number(bound);
+  return Number.isSafeInteger(id) ? id : "tooLarge";
+}
+
+/**
  * 发布已预览的计划。409 且 `error === "conflict"` 是「期间有人发布过」：计划原样保留，调用方
  * 要重新生成计划再预览一次，不能拿旧的 head 重试（见 `isHeadConflict`）。别的失败（如计划写入
  * 超过 HTTP 发布上限的 `too_large`）原样显示 can-db 的说明。
@@ -321,6 +336,36 @@ export function rowsQuery(
   return params.toString();
 }
 
+/**
+ * 一个实体现在由谁服务（新增、按键操作、409 后重读草稿时用）。键里的 NULL 不能当筛选（can-db
+ * 按文本比较），所以只按非 NULL 的键列筛，逐页取到整个键对上、或者取完为止 —— 只看第一页，排
+ * 在后面的那条会被当成不存在。读失败原样返回，**不当作「没有这个实体」**：那样预览会把一条导入
+ * 行当成新增。
+ */
+export async function findResolved(
+  spec: VersionTable,
+  key: Row,
+  airac: string,
+  load: typeof loadRows = loadRows,
+  page = 50,
+): Promise<{ ok: true; row: VersionRow | null } | ApiFailure> {
+  const strings = Object.fromEntries(
+    Object.entries(key).map(([k, v]) => [k, v === null ? "" : String(v)]),
+  );
+  const want = canonical(key);
+  for (let offset = 0; ; offset += page) {
+    const result = await load(
+      spec.name,
+      rowsQuery(spec, strings, airac, page, offset),
+    );
+    if (!result.ok) return result;
+    const rows = result.data ?? [];
+    const row = rows.find((r) => canonical(entityKey(spec, r.values)) === want);
+    if (row) return { ok: true, row };
+    if (rows.length < page) return { ok: true, row: null };
+  }
+}
+
 /* --------------------------------------------------------------- 草稿 */
 
 /**
@@ -342,6 +387,37 @@ export function putEntry(draft: DraftEntry[], entry: DraftEntry): DraftEntry[] {
   const at = draft.findIndex((e) => draftId(e.table, e.key) === id);
   if (at < 0) return [...draft, entry];
   return draft.map((e, i) => (i === at ? entry : e));
+}
+
+/**
+ * 草稿的修订号：草稿每改一次 `bump()`。异步请求开始时记下 `stamp()`，回来时 `current(stamp)`
+ * 不成立就丢掉结果 —— 等待期间草稿变了，旧请求的计划不能和新草稿拼在一起预览、发布。
+ */
+export function draftRevision() {
+  let n = 0;
+  return {
+    bump() {
+      n += 1;
+    },
+    stamp(): number {
+      return n;
+    },
+    current(stamp: number): boolean {
+      return stamp === n;
+    },
+  };
+}
+
+/**
+ * 发布成功后从草稿里拿掉已发布的那几笔（按对象身份比，不按实体）：计划生成之后才放进来、或原地
+ * 替换过的一笔没有被发布，要留下。
+ */
+export function withoutPublished(
+  draft: DraftEntry[],
+  published: DraftEntry[],
+): DraftEntry[] {
+  const done = new Set(published);
+  return draft.filter((e) => !done.has(e));
 }
 
 export interface PlanRow {
