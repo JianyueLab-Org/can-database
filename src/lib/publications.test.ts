@@ -10,6 +10,9 @@ import {
   draftId,
   entityKey,
   fromInput,
+  collectRow,
+  loadChildRecords,
+  newChildRecord,
   InputError,
   isHeadConflict,
   parseScopeIds,
@@ -124,6 +127,42 @@ describe("input conversion", () => {
     expect(fromInput(col("a", "text", false), "")).toBe("");
     expect(fromInput(col("a", "text"), " keep ")).toBe(" keep ");
     expect(fromInput(col("a", "enum"), " sid ")).toBe("sid");
+  });
+
+  test("an untouched nullable text field keeps its empty string or NULL", () => {
+    const text = col("a", "text");
+    const cols = [text];
+    expect(collectRow(cols, { a: "" }, { a: "" })).toEqual({ a: "" });
+    expect(collectRow(cols, { a: "" }, { a: null })).toEqual({ a: null });
+    expect(collectRow(cols, { a: "x" }, { a: "" })).toEqual({ a: "x" });
+    expect(collectRow(cols, { a: "" }, { a: "x" })).toEqual({ a: null });
+    expect(collectRow(cols, { a: "" })).toEqual({ a: null });
+  });
+
+  test("a cleared defaulted column is omitted so the default applies", () => {
+    const source = { ...col("source", "text", false), hasDefault: true };
+    expect(collectRow([source], { source: "" }, { source: "naip" })).toEqual(
+      {},
+    );
+    expect(collectRow([source], { source: "" }, { source: "" })).toEqual({
+      source: "",
+    });
+  });
+
+  test("a child added after a deletion carries no loaded values", () => {
+    const seq = col("seq", "integer");
+    const source = { ...col("source", "text", false), hasDefault: true };
+    const cols = [seq, source];
+    const loaded = loadChildRecords(cols, [
+      { seq: 1, source: "naip" },
+      { seq: 2, source: "" },
+    ]);
+    const records = [...loaded.filter((_, i) => i !== 0), newChildRecord(cols)];
+    records[1] = { ...records[1]!, cells: { ...records[1]!.cells, seq: "3" } };
+    expect(records.map((r) => collectRow(cols, r.cells, r.loaded))).toEqual([
+      { seq: 2, source: "" },
+      { seq: 3 },
+    ]);
   });
 
   test("rejects what is not a number of the column's kind", () => {

@@ -50,7 +50,9 @@ import {
   childTablesOf,
   draftId,
   entityKey,
-  fromInput,
+  collectRow,
+  loadChildRecords,
+  type ChildRecord,
   InputError,
   isHeadConflict,
   loadRows,
@@ -275,8 +277,10 @@ const formTable = ref("");
 const formOp = ref<VersionOp>("upsert");
 const form = reactive<Record<string, string>>({});
 const original = ref<Record<string, string>>({});
-const childForm = ref<Record<string, Array<Record<string, string>>>>({});
+const childForm = ref<Record<string, ChildRecord[]>>({});
 const formResolved = ref<VersionRow | null>(null);
+/** 表单载入时的原值：没动过的输入框交回原值，空串和 NULL 不会互换。子记录各自带着。 */
+const formLoaded = ref<Row>({});
 const formError = ref("");
 const errorColumn = ref("");
 const childError = ref<{ table: string; index: number; column: string } | null>(
@@ -331,11 +335,11 @@ function childStrings(
   s: VersionTable,
   source: Record<string, Row[]> | null | undefined,
 ) {
-  const out: Record<string, Array<Record<string, string>>> = {};
+  const out: Record<string, ChildRecord[]> = {};
   for (const child of childTablesOf(props.tables, s.name)) {
-    const cols = childColumns(child);
-    out[child.name] = (source?.[child.name] ?? []).map((record) =>
-      Object.fromEntries(cols.map((c) => [c.name, toInput(c, record[c.name])])),
+    out[child.name] = loadChildRecords(
+      childColumns(child),
+      source?.[child.name] ?? [],
     );
   }
   return out;
@@ -359,6 +363,7 @@ function openForm(
   childError.value = null;
   const values: Row =
     source.entry?.values ?? source.entry?.key ?? source.row?.values ?? {};
+  formLoaded.value = values;
   for (const k of Object.keys(form)) delete form[k];
   const snapshot: Record<string, string> = {};
   for (const col of rowColumns(s)) {
@@ -400,17 +405,6 @@ async function focusError() {
   el?.focus();
 }
 
-/** 一列填的值。upsert 里留空且有默认值的列不交：省略才取默认值，交一个 null 是 NULL。 */
-function collect(cols: TableColumn[], source: Record<string, string>): Row {
-  const out: Row = {};
-  for (const col of cols) {
-    const raw = source[col.name] ?? "";
-    if (raw.trim() === "" && col.hasDefault) continue;
-    out[col.name] = fromInput(col, raw);
-  }
-  return out;
-}
-
 async function toDraft() {
   const s = formSpec.value;
   if (!s || !formMode.value) return;
@@ -421,13 +415,13 @@ async function toDraft() {
   let values: Row;
   const children: Record<string, Row[]> = {};
   try {
-    values = collect(formColumns.value, form);
+    values = collectRow(formColumns.value, form, formLoaded.value);
     for (const child of formChildren.value) {
       const cols = childColumns(child);
       children[child.name] = (childForm.value[child.name] ?? []).map(
         (record, index) => {
           try {
-            return collect(cols, record);
+            return collectRow(cols, record.cells, record.loaded);
           } catch (error) {
             if (error instanceof InputError) {
               childError.value = {
@@ -507,9 +501,9 @@ function admit(
   if (others && !sameTarget(want, target)) {
     return t("targetMismatch", {
       layer: want.layer,
-      level: want.minAccess,
+      access: accessClass(want.minAccess, want.redistributable),
       draftLayer: target.layer,
-      draftLevel: target.minAccess,
+      draftAccess: accessClass(target.minAccess, target.redistributable),
     });
   }
   Object.assign(target, want);
@@ -1158,6 +1152,20 @@ async function publish() {
 
       <template v-else>
         <PlanPreview :plan="plan" :items="items" :restore="false" :t="t" />
+        <p
+          v-if="
+            !plan.changes.length && draft.some((e) => e.op === 'unsuppress')
+          "
+          class="text-sm text-warning"
+          role="note"
+        >
+          {{
+            t("unsuppressEmpty", {
+              layer: target.layer,
+              access: accessClass(target.minAccess, target.redistributable),
+            })
+          }}
+        </p>
         <AlertBox v-if="planError" :variant="conflict ? 'warning' : 'danger'">
           <div class="flex flex-wrap items-center gap-3">
             <span class="min-w-0 flex-1">{{ planError }}</span>
@@ -1214,7 +1222,14 @@ async function publish() {
               {{ t(`opName.${op}`) }}
             </option>
           </select>
-          <p class="mt-1 text-xs text-faint">{{ t(`opHint.${formOp}`) }}</p>
+          <p class="mt-1 text-xs text-faint">
+            {{
+              t(`opHint.${formOp}`, {
+                layer: target.layer,
+                access: accessClass(target.minAccess, target.redistributable),
+              })
+            }}
+          </p>
         </div>
         <AlertBox v-if="formError && !errorColumn" variant="danger">
           {{ formError }}

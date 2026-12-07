@@ -567,7 +567,7 @@
       "upsert": "整行快照：没填的资料列取默认值或 NULL，不继承旧值；子记录也要列全。",
       "withdraw": "只撤回手工来源自己的那一版，别的来源的值重新胜出。手工来源没有这一条时什么都不会变。",
       "suppress": "盖住所有来源里的这个实体，成员不再看到它。",
-      "unsuppress": "撤掉手工来源对这个实体的压制。"
+      "unsuppress": "撤掉手工来源对这个实体的压制。必须落在原压制所在的同一层、同一访问类别；这份草稿落在 {layer}/{access}。"
     },
     "children": "子记录",
     "childAdd": "加一条",
@@ -589,7 +589,8 @@
     "reasonHint": "记在这次发布上，必填。",
     "reasonRequired": "请写下理由。",
     "targetHint": "手工改动落在这一层、这一访问类的手工范围里；编辑现有行时自动取那一行的层与访问类。",
-    "targetMismatch": "这一行在 {layer} 层、{level} 级的范围里，草稿里的改动落在 {draftLayer} 层、{draftLevel} 级。先发布或清空草稿再编辑它。",
+    "targetMismatch": "这一行在 {layer} 层、访问类别 {access} 的范围里，草稿里的改动落在 {draftLayer} 层、访问类别 {draftAccess}。先发布或清空草稿再编辑它。",
+    "unsuppressEmpty": "取消压制只撤掉同一层、同一访问类别里写下的压制。这份草稿落在 {layer}/{access}；压制若写在别处，清空草稿，把层和访问类别设成与它一致，再生成计划。",
     "targetStricter": "这一行在 {scope} 里，但同一实体的上游来源更严，读者按 {effective} 才看得见它；订正改写进 {effective} 手工范围（更宽的范围 can-db 会拒绝）。原范围里那条仍在，需要时另外撤下。",
     "effectiveClass": "按 {effective} 生效",
     "effectiveClassHint": "上游来源比这个手工范围严：这一行只对够得着上游档位的读者可见，编辑会写进更严的手工范围。",

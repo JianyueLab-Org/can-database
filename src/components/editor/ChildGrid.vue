@@ -4,7 +4,7 @@
  *
  * upsert 是整行快照，子记录也一样 —— 交上去的就是这张子表的全部记录，没列出来的不再存在。
  * 所以这里列出的是读到的全部记录，删一行就是真的删。值是字符串，变成 JSON 值是放进草稿时
- * 的事（`fromInput`）；认不出的数字按 `error`（行号加列名）标红。
+ * 的事（`collectRow`）；认不出的数字按 `error`（行号加列名）标红。
  *
  * 列是登记表给的子表键列加资料列。键列（程序点的 `variant_seq`、`seq`）也要填：can-db
  * 按它们排子记录。
@@ -12,17 +12,21 @@
 import { Icon } from "@jianyuelab-org/can-ui";
 import type { VersionTable } from "@/lib/canDb";
 import type { Translator } from "@/lib/i18n";
-import { childColumns } from "@/lib/publications";
+import {
+  type ChildRecord,
+  childColumns,
+  newChildRecord,
+} from "@/lib/publications";
 
 const props = defineProps<{
   spec: VersionTable;
-  records: Array<Record<string, string>>;
+  records: ChildRecord[];
   /** 标错的那一格：记录下标和列名。 */
   error: { index: number; column: string } | null;
   t: Translator;
 }>();
 const emit = defineEmits<{
-  "update:records": [records: Array<Record<string, string>>];
+  "update:records": [records: ChildRecord[]];
 }>();
 
 const columns = childColumns(props.spec);
@@ -31,15 +35,14 @@ const keyNames = new Set((props.spec.key ?? []).map((c) => c.name));
 function edit(index: number, column: string, value: string) {
   emit(
     "update:records",
-    props.records.map((r, i) => (i === index ? { ...r, [column]: value } : r)),
+    props.records.map((r, i) =>
+      i === index ? { ...r, cells: { ...r.cells, [column]: value } } : r,
+    ),
   );
 }
 
 function add() {
-  emit("update:records", [
-    ...props.records,
-    Object.fromEntries(columns.map((c) => [c.name, ""])),
-  ]);
+  emit("update:records", [...props.records, newChildRecord(columns)]);
 }
 
 function remove(index: number) {
@@ -104,7 +107,7 @@ function remove(index: number) {
               >
               <input
                 :id="`child-${spec.name}-${index}-${col.name}`"
-                :value="record[col.name] ?? ''"
+                :value="record.cells[col.name] ?? ''"
                 class="input h-7 w-full min-w-20 px-1.5 font-mono text-xs"
                 :class="
                   error?.index === index && error.column === col.name

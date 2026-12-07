@@ -222,6 +222,53 @@ export function toInput(col: TableColumn, value: RowValue | undefined): string {
   return String(value);
 }
 
+/**
+ * 表单一行的输入框值变成草稿里的值。没动过的格交回载入时的原值；
+ * 留空且有默认值、又不是原样未动的列不交：省略才取默认值，交一个 null 是 NULL。
+ */
+export function collectRow(
+  cols: TableColumn[],
+  cells: Record<string, string>,
+  loaded: Row | null = null,
+): Row {
+  const out: Row = {};
+  for (const col of cols) {
+    const raw = cells[col.name] ?? "";
+    const was = loaded?.[col.name];
+    const untouched = was !== undefined && toInput(col, was) === raw;
+    if (raw.trim() === "" && col.hasDefault && !untouched) continue;
+    out[col.name] = untouched ? was : fromInput(col, raw);
+  }
+  return out;
+}
+
+/** 子表的一条记录：输入框值，加载入时的原值（新加的记录是 null）。原值跟着记录走，不按下标对。 */
+export interface ChildRecord {
+  cells: Record<string, string>;
+  loaded: Row | null;
+}
+
+/** 读到的子记录变成表单记录，每条带着自己的原值。 */
+export function loadChildRecords(
+  cols: TableColumn[],
+  rows: Row[],
+): ChildRecord[] {
+  return rows.map((row) => ({
+    cells: Object.fromEntries(
+      cols.map((c) => [c.name, toInput(c, row[c.name])]),
+    ),
+    loaded: row,
+  }));
+}
+
+/** 新加的一条空记录。 */
+export function newChildRecord(cols: TableColumn[]): ChildRecord {
+  return {
+    cells: Object.fromEntries(cols.map((c) => [c.name, ""])),
+    loaded: null,
+  };
+}
+
 /** 输入框里认不出的数字。`column` 让表单把错标在那一列旁边。 */
 export class InputError extends Error {
   constructor(public column: string) {

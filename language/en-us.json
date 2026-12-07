@@ -567,7 +567,7 @@
       "upsert": "A full row snapshot: data columns left empty take their default or NULL, nothing is inherited; child records must be complete too.",
       "withdraw": "Withdraws only the manual source's own version; other sources win again. Nothing changes if the manual source has none.",
       "suppress": "Hides this entity from every source; members no longer see it.",
-      "unsuppress": "Lifts the manual source's suppression of this entity."
+      "unsuppress": "Lifts the manual source's suppression of this entity. It must land in the same layer and access class as the original suppress; this draft targets {layer}/{access}."
     },
     "children": "Child records",
     "childAdd": "Add record",
@@ -589,7 +589,8 @@
     "reasonHint": "Recorded on the publication. Required.",
     "reasonRequired": "Give a reason.",
     "targetHint": "Manual edits land in the manual scope of this layer and access class; editing an existing row takes that row's layer and access class.",
-    "targetMismatch": "This row is in a {layer} scope at level {level}; the draft's edits land in {draftLayer} at level {draftLevel}. Publish or clear the draft before editing it.",
+    "targetMismatch": "This row is in a {layer} scope with access class {access}; the draft's edits land in {draftLayer} with access class {draftAccess}. Publish or clear the draft before editing it.",
+    "unsuppressEmpty": "Unsuppress only lifts a suppress written in the same layer and access class. This draft targets {layer}/{access}; if the suppress was written elsewhere, clear the draft, set the layer and access class to match it, and plan again.",
     "targetStricter": "This row is in {scope}, but an upstream source of the same entity is stricter, so readers see it only at {effective}; the correction goes into the {effective} manual scope (can-db refuses a looser one). The row in the original scope stays; withdraw it separately if needed.",
     "effectiveClass": "Effective {effective}",
     "effectiveClassHint": "An upstream source is stricter than this manual scope: the row is visible only to readers who pass the upstream level, and edits go into the stricter manual scope.",
