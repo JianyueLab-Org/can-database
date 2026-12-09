@@ -114,7 +114,7 @@ can-db 那边有没有这条路由它不知道（放行一条不存在的路径�
 ### can-db 的地址是**集群内**的，即使它有公网主机名
 
 can-db 从 2026-08-18 起有了 `api-db.ceruleanavi.net`，但这个站仍然打
-`app.can-db.svc.cluster.local`。那条公网地址是给**集群外**的消费者用的 —— can-atc 是
+`app.can-db.svc.cluster.local`。那条公网地址是给**集群外**的消费者用的 —— can-crc 是
 控制员机器上的桌面程序，解析不了 ClusterIP。这个站和 can-db 在同一个集群里，走
 Service 少一跳，而且不会因为 Cloudflare 隧道抖一下就连自己的后端都读不到。
 
@@ -132,7 +132,7 @@ can-dev、can-radar、can-efb 都是踩了才关的。
 **JianyueLab-Org 是 GitHub Free 计划，组织级 secret 到不了私有仓库。** 部署要的
 `KUBECONFIG_B64` 和 `GHCR_PULL_TOKEN` 都是组织级的，所以仓库只要是私有的，CI 就拿不
 到它们 —— 表现为 deploy 在「Check cluster credentials」那一步失败。can-controller 最
-初建成私有正是这么红了一次，can-efb 至今卡在这条上。
+初建成私有正是这么红了一次。can-controller、can-efb、can-portal 现在都已公开并部署。
 
 **它能公开是因为它什么都不装：** 没有凭据、没有 Secret、没有一行有许可的航行资料，
 也没有 can-db 那个描述私有 `Sector` 仓库布局的提取脚本。控制台渲染的每一个字节都是
@@ -586,7 +586,7 @@ upsert 盖不盖得住、withdraw 撤得掉什么，全由计划回答。这里�
 ```bash
 bun install
 bun run dev            # :4329
-bun run lint           # format:check + astro check + vue-tsc —— CI 就跑这一条
+bun run lint           # format:check + astro check + vue-tsc + bun test —— CI 另外还跑 `bun run build` 和 `bun run check:pages`
 bun run build
 ```
 
@@ -605,7 +605,7 @@ PUBLIC_ORIGIN=http://localhost:4329 CAN_DB_ORIGIN=http://127.0.0.1:8080 bun run 
 
 ## 上游
 
-can-db 在 **JianyueLab**（不是这个组织）：`https://github.com/JianyueLab/can-db`。
+can-db 在 **`JianyueLab-Org`**，和本仓库同一个组织：`https://github.com/JianyueLab-Org/can-db`。
 它是私有的，理由写在它自己的 AGENTS.md 里 —— 简单说不是因为它藏了凭据（没有），而是
 `cmd/sector-positions` 描述了私有 `Sector` 仓库的文件布局。
 
