@@ -348,7 +348,7 @@ ZSPD 有 **122 条程序、1479 条腿**。原来是三栏静态卡片、每条�
 
 1. **不管有没有溢出都淡。** 一张三行的表，首行末行照样被糊掉一截 —— 看起来像渲染坏了。
 2. 套在**横向**滚动的容器上，淡的是**另一个轴**：表格上下虚化，而真正该提示「右边还有」
-   的左右两侧什么也没有。旧的 `datasets.astro` 就是这么写的。
+   的左右两侧什么也没有。已删除的旧数据集页就是这么写的。
 
 换成 `globals.css` 里的 `.scroll-shadow-x` / `.scroll-shadow-y`：四层背景，两层盖片跟着内
 容滚（`background-attachment: local`），两层阴影钉在边缘（`scroll`）。滚到头时盖片压住阴
@@ -540,10 +540,6 @@ JavaScript。**
 **门槛是 `canManage(aipAccess)`，即 `aipAccess === ACCESS_MANAGE`**（`src/lib/config.ts`）。
 这些页面在 frontmatter 里判，不满足时渲染 404 页；机场详情页按它决定渲不渲染编辑入口；侧栏按它
 决定挂不挂「发布管理」。
-
-**`/datasets` 只剩转发**：5 级去 `/publications`，别人回总览（302）。它还在，是因为 can-ui 的站点
-登记表还列着 `/datasets`（`check:pages` 要求有路由）。can-ui 换成 `/publications` 并发版之后删掉
-`src/pages/datasets.astro`。
 
 **这一层不判写权限，也不判数据规则。** 写路由在 can-db 走 `withWrite`（5 级），哪个来源胜出、
 upsert 盖不盖得住、withdraw 撤得掉什么，全由计划回答。这里只把输入框的字符串变成 JSON 值（数字、
