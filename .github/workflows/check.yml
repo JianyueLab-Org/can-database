@@ -20,7 +20,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       # --frozen-lockfile：CI 不该顺手升级依赖。锁文件对不上就该红，而不是装一套
       # 和本地不同的东西然后通过。
