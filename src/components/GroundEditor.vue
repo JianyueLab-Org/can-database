@@ -6,9 +6,7 @@
  * `PUT …/ground`（整份替换），导出 `GET …/ground.json`（Ground 仓库格式）。三条都在
  * can-db 走 `withWrite`。
  *
- * **保存只进了资料库。** 地面要素的源头是 Ground 仓库，扇区地面导入会拿它把库里这一份
- * 整个盖掉 —— 所以保存成功后的提示要一直说「导出并提交到 Ground/<FIR>/airports/」，
- * 不是一句「已保存」就完事。
+ * **以资料库为准。** Ground 仓库已归档，保存之后不用再提交到别处；导出只作备份。
  *
  * 模型、命中判断、撤销栈和校验在 `src/lib/groundEdit.ts`（纯函数，有测试）；这里只管
  * Leaflet 和鼠标键盘。画法（颜色、线宽）和机场图共用 `src/lib/groundStyle.ts`。
@@ -87,7 +85,6 @@ import FilterChips from "@/components/ui/FilterChips.vue";
 const props = defineProps<{
   messages: Record<string, unknown>;
   icao: string;
-  fir: string | null;
   /** 机场参考点：没有要素时视野落在这里。 */
   lat: number;
   lon: number;
@@ -101,8 +98,6 @@ const TOLERANCE = 8;
 /** 列表最多渲染多少行 —— 大场上千条，全渲染是几千个节点。截断会写出来。 */
 const LIST_LIMIT = 200;
 const HIGHLIGHT = "#ffd166";
-/** 提示里 Ground 仓库的目录名。机场没有 FIR 时留一个占位，让人自己填。 */
-const firLabel = props.fir ?? "<FIR>";
 
 const sourceUrl = `/api/v1/aip/airports/${encodeURIComponent(props.icao)}/ground/source`;
 const saveUrl = `/api/v1/aip/airports/${encodeURIComponent(props.icao)}/ground`;
@@ -1149,26 +1144,24 @@ watch([draft, cursor, drawKind, mode], drawDraft);
         {{ saveError }}
       </AlertBox>
 
-      <!-- 保存成功的提示一直带着「导出并提交」：只进了资料库的改动，下一次扇区地面导入
-           会把它盖掉。 -->
       <AlertBox
         v-if="savedCount !== null"
-        variant="warning"
+        variant="success"
         :title="t('savedTitle', { n: savedCount })"
         dismissible
         @dismiss="savedCount = null"
       >
-        {{ t("savedBody", { icao, fir: firLabel }) }}
+        {{ t("savedBody", { icao }) }}
       </AlertBox>
 
       <AlertBox
         v-if="importedCount !== null"
-        variant="warning"
+        variant="success"
         :title="t('osmImportedTitle', { n: importedCount })"
         dismissible
         @dismiss="importedCount = null"
       >
-        {{ t("savedBody", { icao, fir: firLabel }) }}
+        {{ t("savedBody", { icao }) }}
       </AlertBox>
 
       <section class="card p-4">

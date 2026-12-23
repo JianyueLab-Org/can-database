@@ -734,7 +734,7 @@
     "cancel": "Cancel",
     "saveFailed": "Save failed: {message}",
     "savedTitle": "Saved to the database ({n} features)",
-    "savedBody": "Saved to the database only. Export {icao}.json and commit it to Ground/{fir}/airports/ in the Ground repository, otherwise the next sector ground import overwrites it.",
+    "savedBody": "The database is the source of truth for ground data; nothing else needs committing. Export {icao}.json if you want a backup.",
     "discardTitle": "Discard unsaved changes?",
     "discardBody": "These changes are lost once you leave.",
     "discard": "Discard and leave",
