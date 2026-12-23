@@ -532,7 +532,7 @@ JavaScript。**
   - 读 `ground/source`；404 时从空白开始。其他失败不给编辑。
   - 保存是 `PUT ground`，整份替换。保存空集要确认。400 原样显示。
   - 「导入 OSM」选一份 JOSM `.osm` 文件，先 `POST ground/osm?dry_run=1` 预览：按类别的条数、带代号的条数、未导入的元素、找不到要素的标注数。库里已有要素时写明「将覆盖现有 N 条要素」；有未保存的改动时写明会丢弃。确认后 `POST ground/osm?overwrite=1` 整份替换，再重新读取。失败和保存失败显示在同一处。请求在 `src/lib/canDb.ts` 的 `previewGroundOsm` / `importGroundOsm`。
-  - 保存只进资料库。提示要求导出 `<ICAO>.json` 并提交到 `Ground/<FIR>/airports/`，否则下一次扇区地面导入会覆盖。
+  - 保存进资料库，以资料库为准。Ground 仓库已归档，导出 `<ICAO>.json` 只作备份。
   - 模型、命中判断、撤销栈、校验在 `src/lib/groundEdit.ts`，有测试。校验照 can-db 的规则抄一份，改规则要改两处。
   - 画法和机场图共用 `src/lib/groundStyle.ts`。
   - `ground/source` 和 `ground.json` 不带 `unrestricted`（`hideNaip.ts` 的 `EDITOR_TARGET`）。

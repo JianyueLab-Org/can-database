@@ -734,7 +734,7 @@
     "cancel": "キャンセル",
     "saveFailed": "保存に失敗しました：{message}",
     "savedTitle": "データベースに保存しました（{n} 件）",
-    "savedBody": "データベースにのみ保存されています。{icao}.json を書き出して Ground リポジトリの Ground/{fir}/airports/ にコミットしてください。そうしないと次回のセクター地上データ取り込みで上書きされます。",
+    "savedBody": "地上データはデータベースが正本です。ほかへのコミットは不要です。バックアップが必要な場合は {icao}.json を書き出してください。",
     "discardTitle": "未保存の変更を破棄しますか？",
     "discardBody": "離れるとこれらの変更は失われます。",
     "discard": "破棄して離れる",

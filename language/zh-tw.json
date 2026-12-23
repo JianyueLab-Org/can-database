@@ -734,7 +734,7 @@
     "cancel": "取消",
     "saveFailed": "儲存失敗：{message}",
     "savedTitle": "已儲存到資料庫（{n} 條）",
-    "savedBody": "只存進了資料庫。請匯出 {icao}.json 並提交到 Ground 倉庫的 Ground/{fir}/airports/，否則下一次扇區地面匯入會把它覆蓋。",
+    "savedBody": "地面資料以資料庫為準，不用再提交到別處。需要備份時可以匯出 {icao}.json。",
     "discardTitle": "放棄未儲存的變更？",
     "discardBody": "離開之後這些變更就沒有了。",
     "discard": "放棄並離開",

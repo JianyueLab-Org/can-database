@@ -734,7 +734,7 @@
     "cancel": "取消",
     "saveFailed": "保存失败：{message}",
     "savedTitle": "已保存到资料库（{n} 条）",
-    "savedBody": "只存进了资料库。请导出 {icao}.json 并提交到 Ground 仓库的 Ground/{fir}/airports/，否则下一次扇区地面导入会把它覆盖。",
+    "savedBody": "地面数据以资料库为准，不用再提交到别处。需要备份时可以导出 {icao}.json。",
     "discardTitle": "放弃未保存的改动？",
     "discardBody": "离开之后这些改动就没有了。",
     "discard": "放弃并离开",
