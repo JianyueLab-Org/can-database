@@ -7,7 +7,7 @@
       "dependencies": {
         "@astrojs/node": "^11.1.15",
         "@astrojs/vue": "^7.0.0",
-        "@jianyuelab-org/can-ui": "27.10.0",
+        "@jianyuelab-org/can-ui": "27.11.0",
         "@tailwindcss/vite": "^4.3.3",
         "astro": "^7.4.14",
         "leaflet": "^1.9.4",
@@ -236,7 +236,7 @@
 
     "@img/sharp-win32-x64": ["@img/sharp-win32-x64@0.35.6", "", { "os": "win32", "cpu": "x64" }, "sha512-EUgDbmorr4LYwGXHxhioVad3HkCu3kFVuuDzIQqEKrk6XwOCxXEIgqQchMdZpzfb1rnWLa/jDlC2ZLU5hz6zNQ=="],
 
-    "@jianyuelab-org/can-ui": ["@jianyuelab-org/can-ui@27.10.0", "https://npm.pkg.github.com/download/@jianyuelab-org/can-ui/27.10.0/444e7da54fa9a0e03af4a3471335bf9676b3c29c", { "peerDependencies": { "astro": "^6.0.0 || ^7.0.0", "tailwindcss": "^4.0.0", "vue": "^3.5.0" }, "bin": { "can-ui-check-pages": "bin/check-pages.ts" } }, "sha512-UuaCJR0rtnuoji8iJSuo7cigyRb0r7CVNBxUEh+eKXrRrMc4v2clITESW/bTHf05/y08Id91XBWsL1H94IbeIw=="],
+    "@jianyuelab-org/can-ui": ["@jianyuelab-org/can-ui@27.11.0", "https://npm.pkg.github.com/download/@jianyuelab-org/can-ui/27.11.0/60ed8f343d5766aec0e076b8e44301cb26e13a1c", { "peerDependencies": { "astro": "^6.0.0 || ^7.0.0", "tailwindcss": "^4.0.0", "vue": "^3.5.0" }, "bin": { "can-ui-check-pages": "bin/check-pages.ts" } }, "sha512-Mpb37gLP6DDroh0H+/Gtev8RurhAAdWI45V8KKwkFEux+6pQmYu6RzGH4g4VOaSRblJNC2KrsP0DH7fLSgsr2A=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 
