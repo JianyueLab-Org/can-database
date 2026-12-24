@@ -6,8 +6,7 @@ on:
     branches: [main]
   workflow_call:
 
-# 门就是本地那一条 `bun run lint` 加一次构建，一字不差 —— CI 和本地跑的不是同一组
-# 命令，是「在我机器上是好的」的标准来源。
+# 三道门：`bun run lint`、`bun run build`、`bun run check:pages`。本地跑同样的三条。
 #
 # 步骤写在这里而不是复用组织里的 web-check.yml，理由和 can-controller 一样：那份
 # 工作流的输入形状要去 JianyueLab-Org/actions 里确认，猜错了 CI 会以
@@ -34,8 +33,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # format:check + astro check + vue-tsc。最后那个是必要的：astro check 对 Vue
-      # SFC 里的任何类型错误都报 0 错误，而机场清单和航路点浏览都是 Vue。
+      # format:check + astro check + vue-tsc + bun test。vue-tsc 是必要的：astro check
+      # 对 Vue SFC 里的任何类型错误都报 0 错误，而机场清单和航路点浏览都是 Vue。
       - run: bun run lint
 
       - run: bun run build

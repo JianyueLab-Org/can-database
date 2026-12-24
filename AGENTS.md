@@ -7,8 +7,8 @@
 **航行资料控制台** —— `database.ceruleanavi.net`，Cerulean Aviation Network 的第八
 个 Astro 站点，也是 **can-db 唯一的前端**。
 
-它显示机场、跑道、机位、航路点、航路和进离场程序 —— SweatBox 生成器、航路解析和管
-制工作站都要读的那批资料。
+它显示机场、跑道、机位、航路点、航路和进离场程序 —— SweatBox 生成器、航路规划和 EFB
+都要读的那批资料。
 
 技术形状和 can-portal / can-controller / can-efb / can-dev / can-radar 一样，**不要
 在这里发明第九套**：Astro SSR（standalone Node 适配器）+ Vue 岛屿 + Tailwind v4 +
@@ -114,8 +114,8 @@ can-db 那边有没有这条路由它不知道（放行一条不存在的路径�
 ### can-db 的地址是**集群内**的，即使它有公网主机名
 
 can-db 从 2026-08-18 起有了 `api-db.ceruleanavi.net`，但这个站仍然打
-`app.can-db.svc.cluster.local`。那条公网地址是给**集群外**的消费者用的 —— can-crc 是
-控制员机器上的桌面程序，解析不了 ClusterIP。这个站和 can-db 在同一个集群里，走
+`app.can-db.svc.cluster.local`。那条公网地址是给**集群外**的消费者用的 —— can-efb-mobile
+是成员设备上的 App，解析不了 ClusterIP。这个站和 can-db 在同一个集群里，走
 Service 少一跳，而且不会因为 Cloudflare 隧道抖一下就连自己的后端都读不到。
 
 ### `checkOrigin` 必须是关的
@@ -454,8 +454,8 @@ can-db 那边的搜索挑（每条程序是一条候选边，不是按代号排�
 
 顺带一个数字上的坑：`distanceKm` 是机场到机场，`publishedDistanceKm` 是汇编印的数、量的是
 航路段。**别拿后者去和大圆比** —— ZGGG→ZBAA 的航路段是 1625 km 而大圆 1880 km，比出来是一
-条「比直线还短」的航路。绕行百分比只能用 `distanceKm`。**规划在 can-db**（`internal/aip/route.go`），理由和总览页那两个统计一样：第二个消
-费者（管制工作站要航路线、can-efb 要飞行计划）不该把它再实现一遍，而且没有任何测试盯着
+条「比直线还短」的航路。绕行百分比只能用 `distanceKm`。**规划在 can-db**（`internal/aip/route.go`），理由和总览页那两个统计一样：别的消
+费者（can-efb、can-portal 的 SweatBox 生成器）不该把它再实现一遍，而且没有任何测试盯着
 两份实现是否一致。
 
 这一页因此只做三件事，每一件都是渲染：
