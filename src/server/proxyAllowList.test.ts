@@ -41,7 +41,7 @@ test.each(["toString", "constructor", "__proto__", "hasOwnProperty"])(
 
 test.each([
   ["aip/airports", "GET", CAN_DB_ORIGIN],
-  ["aip/airports/ZBAA", "GET", CAN_DB_ORIGIN],
+  ["aip/airports/ZBAA/ground", "GET", CAN_DB_ORIGIN],
   ["aip/tables/fix/rows", "GET", CAN_DB_ORIGIN],
   ["aip/publications/plan", "POST", CAN_DB_ORIGIN],
   ["aip/publications/publish", "POST", CAN_DB_ORIGIN],
@@ -90,6 +90,7 @@ test("known exact routes still reject unsupported methods before forwarding", as
 });
 
 test.each([
+  "aip/airports/ZBAA",
   "aip/datasets",
   "aip/datasets/12",
   "aip/tables",

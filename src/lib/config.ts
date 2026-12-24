@@ -1,5 +1,5 @@
 /**
- * 这个站要知道的四个地址，集中在一处。
+ * 这个站要知道的五个地址，集中在一处。
  *
  * 和 can-portal / can-controller / can-efb 的同名文件几乎一样，是有意抄的而不是
  * 抽包共用：几个站各自部署、各自有自己的默认值，绑成一个包意味着改一个站的默认
@@ -15,7 +15,7 @@ function clean(value: string | undefined): string {
  *
  * can-db 从 2026-08-18 起有了 `api-db.ceruleanavi.net`，但这里仍然指
  * `app.can-db.svc.cluster.local`（线上由部署清单注入）。那条公网地址是给**集群外**
- * 的消费者用的 —— can-crc 是管制员机器上的桌面程序，解析不了 ClusterIP。这个站和
+ * 的消费者用的 —— can-efb-mobile 是成员设备上的 App，解析不了 ClusterIP。这个站和
  * can-db 在同一个集群里，走 Service 少一跳，而且不会因为 Cloudflare 隧道抖一下就连
  * 自己的后端都读不到。
  *

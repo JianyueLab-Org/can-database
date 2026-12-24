@@ -15,15 +15,15 @@ export const prerender = false;
  * 文件是浏览器和那份数据之间唯一的通路。那句话是假的。
  *
  * can-db 从 2026-08-18 起就有 `api-db.ceruleanavi.net`（它的 `deploy/k8s.yaml` 里那
- * 条走 `cloudflare-tunnel` 的 Ingress），因为它真正要服务的消费者根本不在集群里 ——
- * 控制员机器上的桌面程序解析不了 ClusterIP。而且它的 `ALLOWED_ORIGINS` 恰恰就是
+ * 条走 `cloudflare-tunnel` 的 Ingress），因为它也服务集群外的消费者 ——
+ * can-efb-mobile 是成员设备上的 App，解析不了 ClusterIP。而且它的 `ALLOWED_ORIGINS` 恰恰就是
  * `https://database.ceruleanavi.net`，还带 `Access-Control-Allow-Credentials: true`：
  * 这个域下的浏览器**带着会话 cookie 直连它是通的**。这一层不是那份数据唯一的通路，
  * 从来都不是。
  *
- * 真正挡住人的是 can-db 自己的两样东西：`internal/httpx/server.go` 里每一条路由都套
- * 着的 `guard`（它解析会话、判 `aipAccess`；`/healthz` 是唯一一条没套的），加上那份
- * 不是通配的 CORS 白名单。今天一个字节都没漏出去，是因为**没有一条路由是裸的**，不
+ * 真正挡住人的是 can-db 自己的两样东西：`internal/httpx/server.go` 里每一条数据路由都套
+ * 着的 `guard`（它解析会话、判 `aipAccess`；只有健康检查没套），加上那份
+ * 不是通配的 CORS 白名单。今天一个字节都没漏出去，是因为**没有一条数据路由是裸的**，不
  * 是因为外面连不上。
  *
  * 这段话必须写成现在这样，理由不在这个文件里：一句「反正外面连不上」会让下一个在
@@ -61,10 +61,14 @@ interface Allowed {
  * 上线之后才发现的。
  */
 export const ALLOW_LIST: Record<string, Allowed> = {
-  // Export.vue —— 导出选项
-  "aip/export/options": { methods: ["GET"], who: "Export.vue —— 导出选项" },
-  // Export.vue —— ZIP 资料包下载
-  "aip/export": { methods: ["GET"], who: "Export.vue —— ZIP 资料包下载" },
+  "aip/export/options": {
+    methods: ["GET"],
+    who: "DatasetExport.vue —— 导出选项",
+  },
+  "aip/export": {
+    methods: ["GET"],
+    who: "DatasetExport.vue —— ZIP 资料包下载",
+  },
   "aip/airports": {
     methods: ["GET"],
     who: "Airports.vue —— 机场清单（q/fir/region + limit/cursor 翻页）；NetworkMap.vue —— 视野内（bbox）或某个 FIR 的机场；DatasetExport.vue —— 导出范围",
@@ -114,13 +118,8 @@ export const ALLOW_LIST: Record<string, Allowed> = {
  */
 export const ALLOW_PATTERNS: Array<Allowed & { test: RegExp }> = [
   {
-    test: /^aip\/airports\/[A-Za-z0-9]{4}$/,
-    methods: ["GET"],
-    who: "AirportDetail.vue —— 一个机场的跑道、机位、进离场程序",
-  },
-  {
-    // 子路径要**单独一条**：上面那条以 `$` 收尾，`.../ZSPD/ground` 不匹配它。
-    // 漏了这条的症状很误导 —— 反代回 404，岛屿把它当成「这个机场没有地面数据」，
+    // 机场详情 `aip/airports/{icao}` 不在名单上：只有页面 frontmatter 经 `callDb` 取它。
+    // 漏了 `/ground` 的症状很误导 —— 反代回 404，岛屿把它当成「这个机场没有地面数据」，
     // 于是每一个机场看起来都没有，而库里其实一条不少。
     test: /^aip\/airports\/[A-Za-z0-9]{4}\/ground$/,
     methods: ["GET", "PUT"],

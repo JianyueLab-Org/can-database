@@ -4,8 +4,7 @@
  * 浏览器安全：没有密钥，不 import `src/server` 下的任何东西。
  *
  * 打的是**同源**的 `/api/v1/aip/...`，由本站的反代转进集群
- * （`src/pages/api/v1/[...path].ts`）。can-db 在集群外没有地址，所以这不是「顺手
- * 避开 CORS」，这是唯一的通路。
+ * （`src/pages/api/v1/[...path].ts`）。岛屿只走这条路，不直连 can-db 的公网地址。
  *
  * 导出的形状和 can-web / can-portal 的 `canApi.ts` 一致，因为 can-db 的响应用的
  * 是同一个 `{status, data, timestamp}` 信封 —— 抄同一份读法比发明第二种省事，也
