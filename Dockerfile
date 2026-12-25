@@ -5,7 +5,7 @@
 # **This image holds no database credential and no Secret of any kind.** It
 # reaches can-db over the cluster network and forwards the member's can-api
 # cookie; can-db holds the only PostgreSQL password in the network.
-FROM oven/bun:1 AS build
+FROM oven/bun:1.4.5 AS build
 WORKDIR /app
 
 # Manifest first so the dependency layer survives a source change.
