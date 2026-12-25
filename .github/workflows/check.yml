@@ -11,6 +11,10 @@ on:
 # 步骤写在这里而不是复用组织里的 web-check.yml，理由和 can-controller 一样：那份
 # 工作流的输入形状要去 JianyueLab-Org/actions 里确认，猜错了 CI 会以
 # startup_failure 收场，而那种失败连日志都没有。
+permissions:
+  contents: read
+  packages: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
